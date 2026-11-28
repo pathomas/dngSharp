@@ -233,10 +233,13 @@ jobs:
           mkdir -p "$smoke"
           cd "$smoke"
           dotnet new console -f net10.0 --name NuGetSmoke --output .
+          # Local feed + nuget.org via a project-local nuget.config: newer
+          # SDKs reject more than one --source on `dotnet add package`, and
+          # `dotnet run` restores again with only the configured sources.
+          dotnet new nugetconfig
+          dotnet nuget add source "$feed" --name local-build
           dotnet add package DngSharp.Dng.Sdk \
-            --version "${{ steps.version.outputs.semver }}" \
-            --source "$feed" \
-            --source https://api.nuget.org/v3/index.json
+            --version "${{ steps.version.outputs.semver }}"
           cat > Program.cs <<'EOF'
           var ok = DngSharp.Dng.Sdk.Jxl.JxlDecoder.IsAvailable;
           Console.WriteLine($"JxlDecoder.IsAvailable = {ok}");
