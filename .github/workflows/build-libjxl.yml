@@ -89,7 +89,7 @@ jobs:
 
       - name: Build libjxl
         if: steps.cache-jxl.outputs.cache-hit != 'true'
-        run: cmake --build libjxl-build --config Release --parallel
+        run: cmake --build libjxl-build --config Release --parallel 2
 
       - name: Install libjxl
         if: steps.cache-jxl.outputs.cache-hit != 'true'
