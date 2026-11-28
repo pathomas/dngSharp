@@ -89,7 +89,13 @@ jobs:
 
       - name: Build libjxl
         if: steps.cache-jxl.outputs.cache-hit != 'true'
-        run: cmake --build libjxl-build --config Release --parallel
+        shell: bash
+        run: |
+          if [ "${{ matrix.rid }}" = "linux-x64" ]; then
+            cmake --build libjxl-build --config Release --parallel 2
+          else
+            cmake --build libjxl-build --config Release --parallel
+          fi
 
       - name: Install libjxl
         if: steps.cache-jxl.outputs.cache-hit != 'true'
