@@ -41,6 +41,14 @@
     <!-- Package-page documentation. Rendered by NuGet clients from the root
          of the package. -->
     <None Include="$(MSBuildThisFileDirectory)..\..\README.md" Pack="true" PackagePath="\" />
+
+    <!-- Project license plus the full notices of the third-party code this
+         package redistributes (Adobe DNG SDK port, and libjxl / brotli /
+         highway / skcms in runtimes/<rid>/native/). PackageLicenseExpression
+         stays MIT for the project's own code; the notices file carries the
+         rest. -->
+    <None Include="$(MSBuildThisFileDirectory)..\..\LICENSE" Pack="true" PackagePath="\" />
+    <None Include="$(MSBuildThisFileDirectory)..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="\" />
   </ItemGroup>
 
   <ItemGroup>
