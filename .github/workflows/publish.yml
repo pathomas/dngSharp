@@ -391,6 +391,9 @@ jobs:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('manual-{0}', github.run_number) }}
           name: ${{ github.ref_type == 'tag' && github.ref_name || format('Manual build {0}', github.run_number) }}
           draft: ${{ github.event_name == 'workflow_dispatch' }}
-          prerelease: ${{ github.event_name == 'workflow_dispatch' }}
+          # SemVer prerelease tags (e.g. v0.2.0-rc1) must not become "Latest".
+          prerelease: ${{ github.event_name == 'workflow_dispatch' || contains(github.ref_name, '-') }}
+          # GitHub's "What's Changed" list of PRs since the previous tag.
+          generate_release_notes: true
           files: dist/*
           fail_on_unmatched_files: true

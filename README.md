@@ -77,6 +77,24 @@ the link step; CI runs this on Windows, Linux, and macOS):
 dotnet publish src/DngSharp.Dng.Validate -c Release -r win-x64 --self-contained -p:PublishAot=true
 ```
 
+## Releasing
+
+Releases are cut by pushing a `vX.Y.Z` (or `vX.Y.Z-pre`) tag on an
+up-to-date `main` commit whose `ci` run is green. In Claude Code, run
+`/release <X.Y.Z | patch | minor | major>` — it checks all of that, asks for
+confirmation, pushes the tag, and verifies the result. Manually:
+
+```powershell
+git tag -a v0.1.7 origin/main -m "v0.1.7"
+git push origin v0.1.7
+```
+
+The tag triggers `.github/workflows/publish.yml`, which builds libjxl and
+produces a GitHub Release (auto-generated notes; tags with `-` are marked
+prerelease) with 8 assets: `dng-validate` AOT archives and `dng-sdk` DLL
+archives for win-x64, linux-x64 and osx-arm64, plus the `DngSharp.Dng.Sdk`
+`.nupkg`/`.snupkg`. The `.nupkg` is also pushed to GitHub Packages.
+
 ## Vendored native SDK (not in git)
 
 `dng_sdk_1_7_1/` is Adobe's official DNG SDK 1.7.1 distribution, used locally
