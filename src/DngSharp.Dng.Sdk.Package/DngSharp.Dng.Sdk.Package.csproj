@@ -64,11 +64,14 @@
     <!-- Vendored per-RID native libjxl binaries (built via
          tools/build-libjxl.ps1 or CI); packed under runtimes/<rid>/native/
          so NuGet's RID graph selects the right one for consumers. Produces
-         no items (and the pack still succeeds) when no local build exists. -->
-    <None Include="$(MSBuildThisFileDirectory)..\DngSharp.Dng.Sdk.Jxl\runtimes\**"
-          Condition="Exists('$(MSBuildThisFileDirectory)..\DngSharp.Dng.Sdk.Jxl\runtimes')"
+         no items (and the pack still succeeds) when no local build exists.
+         Forward slashes on purpose: with "runtimes\" a Linux pack (as in CI)
+         writes entries as runtimes//<rid>/native/..., which NuGet's RID
+         resolution and tools/verify-nuget-native.sh both reject. -->
+    <None Include="$(MSBuildThisFileDirectory)../DngSharp.Dng.Sdk.Jxl/runtimes/**"
+          Condition="Exists('$(MSBuildThisFileDirectory)../DngSharp.Dng.Sdk.Jxl/runtimes')"
           Pack="true"
-          PackagePath="runtimes\" />
+          PackagePath="runtimes/" />
   </ItemGroup>
 
   <!-- Standard "multi-assembly pack" recipe: copy each ProjectReference's
