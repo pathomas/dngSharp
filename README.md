@@ -81,8 +81,9 @@ dotnet publish src/DngSharp.Dng.Validate -c Release -r win-x64 --self-contained 
 
 Releases are cut by pushing a `vX.Y.Z` (or `vX.Y.Z-pre`) tag on an
 up-to-date `main` commit whose `ci` run is green. In Claude Code, run
-`/release <X.Y.Z | patch | minor | major>` — it checks all of that, asks for
-confirmation, pushes the tag, and verifies the result. Manually:
+`/release <X.Y.Z | patch | minor | major>` — it checks all of that, pushes
+the tag, and verifies the result (with no argument it proposes a patch bump
+and asks first). Manually:
 
 ```powershell
 git tag -a v0.1.7 origin/main -m "v0.1.7"
