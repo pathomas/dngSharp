@@ -145,8 +145,11 @@ jobs:
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
 
-  # ── pack DngSharp.Dng.Sdk* managed libraries as NuGet packages ──────────────────────
+  # ── pack DngSharp.Dng.Sdk* libraries as a single NuGet package ──────────────────────
+  # One package for every platform, so unlike the per-RID jobs it must carry
+  # the native libjxl asset for ALL RIDs under runtimes/<rid>/native/.
   pack-sdk-nuget:
+    needs: build-libjxl
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -155,6 +158,30 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+
+      # No merge-multiple: each RID lands in libjxl-native/libjxl-<rid>/.
+      - name: Download libjxl (all RIDs)
+        uses: actions/download-artifact@v4
+        with:
+          pattern: libjxl-*
+          path: libjxl-native
+
+      # Same layout the per-RID jobs use; the Package csproj packs
+      # src/DngSharp.Dng.Sdk.Jxl/runtimes/** into the nupkg's runtimes/.
+      - name: Place libjxl runtime assets (all RIDs)
+        shell: bash
+        run: |
+          set -euo pipefail
+          for rid in win-x64 linux-x64 osx-arm64; do
+            src="libjxl-native/libjxl-$rid"
+            if [ -z "$(ls -A "$src" 2>/dev/null)" ]; then
+              echo "libjxl artifact for $rid is missing or empty" >&2
+              exit 1
+            fi
+            mkdir -p "src/DngSharp.Dng.Sdk.Jxl/runtimes/$rid/native"
+            cp "$src"/* "src/DngSharp.Dng.Sdk.Jxl/runtimes/$rid/native/"
+          done
+          find src/DngSharp.Dng.Sdk.Jxl/runtimes -type f
 
       - name: Determine version
         id: version
@@ -185,6 +212,37 @@ jobs:
           dotnet pack "src/DngSharp.Dng.Sdk.Package/DngSharp.Dng.Sdk.Package.csproj" -c Release -o dist/nuget \
             -p:Version=${{ steps.version.outputs.semver }} \
             -p:PackageVersion=${{ steps.version.outputs.semver }}
+
+      - name: Verify native assets in package
+        shell: bash
+        run: |
+          set -euo pipefail
+          for pkg in dist/nuget/*.nupkg; do
+            bash tools/verify-nuget-native.sh "$pkg"
+          done
+
+      # Restore the package the way a consumer would (outside the repo, so
+      # Directory.Build.props / Directory.Packages.props don't apply) and
+      # check libjxl actually resolves and loads from runtimes/linux-x64.
+      - name: Smoke-test package (linux-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          feed="$GITHUB_WORKSPACE/dist/nuget"
+          smoke="$RUNNER_TEMP/nuget-smoke"
+          mkdir -p "$smoke"
+          cd "$smoke"
+          dotnet new console -f net10.0 --name NuGetSmoke --output .
+          dotnet add package DngSharp.Dng.Sdk \
+            --version "${{ steps.version.outputs.semver }}" \
+            --source "$feed" \
+            --source https://api.nuget.org/v3/index.json
+          cat > Program.cs <<'EOF'
+          var ok = DngSharp.Dng.Sdk.Jxl.JxlDecoder.IsAvailable;
+          Console.WriteLine($"JxlDecoder.IsAvailable = {ok}");
+          return ok ? 0 : 1;
+          EOF
+          dotnet run -c Release
 
       - name: Upload NuGet packages artifact
         uses: actions/upload-artifact@v4
