@@ -28,6 +28,11 @@ public sealed class TiffEntryToWrite
     /// writer can patch it after the strip data is positioned.
     /// </summary>
     public Action<long>? OffsetSlotCallback { get; init; }
+    /// <summary>
+    /// Optional callback with the absolute file position of this entry's out-of-line
+    /// payload, invoked when the payload is written. Not called for inline values.
+    /// </summary>
+    public Action<long>? PayloadPositionCallback { get; init; }
 
     /// <summary>
     /// When set, this entry is a SubIFDs-style link (e.g. tag 0x14A): rather
@@ -376,6 +381,7 @@ public sealed class TiffWriter
                     $"TIFF (32-bit) write would exceed 4 GiB at entry payload");
             stream.Write(e.Payload.Span);
             PatchUInt32At(stream, slotPos, (uint)payloadPos);
+            e.PayloadPositionCallback?.Invoke(payloadPos);
         }
 
         // Pass 3: lay out each SubIFDs-style entry's referenced IFDs (each is

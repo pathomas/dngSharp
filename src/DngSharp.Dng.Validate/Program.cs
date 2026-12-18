@@ -58,6 +58,8 @@ static class Cli
         }
 
         var opts = ParseOptions(args);
+        if (opts.ProfilePath is { } profilePath)
+            opts.ExternalProfile = DcpProfileReader.Read(DngFileStream.OpenRead(profilePath));
         if (opts.Inputs.Count == 0)
         {
             Console.Error.WriteLine("error: no input files");
@@ -81,7 +83,7 @@ static class Cli
                 PrintSummary(container, path);
 
             if (opts.DngOutput is { } outPath)
-                RoundTripDng(stream, container, outPath);
+                RoundTripDng(stream, container, outPath, opts.ExternalProfile);
 
             if (opts.JpegOutput is not null || opts.WebPOutput is not null || opts.TifOutput is not null)
                 RenderAndSave(stream, container, opts);
@@ -156,83 +158,15 @@ static class Cli
     }
 
     /// <summary>
-    /// Minimal -dng round-trip: read every IFD entry's payload and re-emit it
-    /// verbatim into a fresh TIFF. Demonstrates the writer end-to-end; full
-    /// fidelity (re-encoded strips, regenerated profiles, etc.) lands in
-    /// Phase 10 with the full render path.
+    /// Writes a copy of the DNG through <see cref="DngCopier"/>: every strip and tile
+    /// is kept and offsets are relocated. With <c>-profile</c>, the copy carries that
+    /// camera profile instead of the embedded one.
     /// </summary>
-    private static void RoundTripDng(DngStream stream, DngContainer container, string outPath)
+    private static void RoundTripDng(DngStream stream, DngContainer container, string outPath, DngCameraProfile? profile)
     {
-        var ifdsToWrite = new List<TiffIfdToWrite>(container.TopLevelIfds.Count);
-        foreach (var srcIfd in container.TopLevelIfds)
-            ifdsToWrite.Add(BuildIfdToWrite(stream, srcIfd));
-
         using var outFs = DngFileStream.Create(outPath);
-        new TiffWriter(container.Header.BigEndian).Write(outFs, ifdsToWrite);
-        Console.WriteLine($"  → wrote {ifdsToWrite.Count} IFD(s) to {outPath}");
-    }
-
-    /// <summary>
-    /// Recreates one IFD (and, recursively, any SubIFDs it references) for
-    /// the minimal round-trip writer: every entry's payload is re-emitted
-    /// verbatim except strip/tile offsets (the writer doesn't relocate pixel
-    /// data yet) and the SubIFDs link itself, which is rebuilt from the
-    /// recursively-converted nested IFDs so the reconstituted file preserves
-    /// the original SubIFD structure (main image, raw-to-raw sequences, etc.).
-    /// </summary>
-    private static TiffIfdToWrite BuildIfdToWrite(DngStream stream, TiffIfd srcIfd)
-    {
-        var dst = new TiffIfdToWrite();
-        foreach (var e in srcIfd.Entries.OrderBy(x => (uint)x.Tag))
-        {
-            // Strip/tile offsets are dropped: the writer would have to
-            // relocate the referenced pixel data, which means re-emitting it.
-            if (e.Tag is DngTagCode.StripOffsets or DngTagCode.TileOffsets)
-                continue;
-
-            if (e.Tag == DngTagCode.SubIFDs)
-            {
-                var nestedIfds = srcIfd.SubIfds.Select(sub => BuildIfdToWrite(stream, sub)).ToList();
-                if (nestedIfds.Count == 0) continue; // nothing to link to
-
-                dst.Entries.Add(new TiffEntryToWrite
-                {
-                    Tag = DngTagCode.SubIFDs,
-                    Type = TiffDataType.Long,
-                    Count = (uint)nestedIfds.Count,
-                    Payload = ReadOnlyMemory<byte>.Empty, // ignored — see SubIfds
-                    SubIfds = nestedIfds,
-                });
-                continue;
-            }
-
-            var bytes = e.IsInline
-                ? e.InlineValue.ToArray()
-                : ReadOutOfLineBytes(stream, e);
-
-            dst.Entries.Add(new TiffEntryToWrite
-            {
-                Tag = e.Tag,
-                Type = e.Type,
-                Count = (uint)System.Math.Min(e.Count, uint.MaxValue),
-                Payload = bytes,
-            });
-        }
-        return dst;
-    }
-
-    private static byte[] ReadOutOfLineBytes(DngStream stream, TiffIfdEntry e)
-    {
-        if (e.PayloadSize > int.MaxValue) return [];
-        var buf = new byte[(int)e.PayloadSize];
-        long saved = stream.Position;
-        try
-        {
-            stream.Position = e.ValueOffset;
-            stream.ReadExactly(buf);
-        }
-        finally { stream.Position = saved; }
-        return buf;
+        DngCopier.Copy(stream, container, outFs, profile);
+        Console.WriteLine($"  → wrote DNG copy to {outPath}" + (profile is null ? "" : " with the -profile camera profile"));
     }
 
     // -------- Argument parsing -----------------------------------------------
@@ -242,6 +176,8 @@ static class Cli
         public List<string> Inputs { get; } = [];
         public bool Verbose { get; set; }
         public string? DngOutput { get; set; }
+        public string? ProfilePath { get; set; }
+        public DngSharp.Dng.Sdk.Imaging.Profile.DngCameraProfile? ExternalProfile { get; set; }
         public string? JpegOutput { get; set; }
         public string? TifOutput { get; set; }
         public string? WebPOutput { get; set; }
@@ -267,6 +203,11 @@ static class Cli
             {
                 case "-v":
                     opts.Verbose = true;
+                    break;
+                case "-profile":
+                    if (i + 1 >= args.Length)
+                        throw new DngException(DngError.Unknown, "-profile requires a .dcp path");
+                    opts.ProfilePath = args[++i];
                     break;
                 case "-dng":
                     if (i + 1 >= args.Length)
@@ -434,7 +375,7 @@ static class Cli
 
         Console.WriteLine("  Decoding and linearizing ...");
         var prepared = DngRenderer.Prepare(stream, container, registry, host, timer.Lap);
-        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode);
+        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile);
         if (prepared.MaskWarning is { } maskWarning)
             Console.WriteLine($"  ($maskWarning)");
 

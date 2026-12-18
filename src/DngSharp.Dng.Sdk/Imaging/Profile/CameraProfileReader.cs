@@ -70,6 +70,8 @@ public static class CameraProfileReader
                 : null,
         };
 
+        profile.Name = ReadAsciiTag(stream, ifd, DngTagCode.ProfileName) ?? string.Empty;
+        profile.CopyrightInfo = ReadAsciiTag(stream, ifd, DngTagCode.ProfileCopyright) ?? string.Empty;
         if (ifd.Find(DngTagCode.BaselineExposureOffset) is { } bexOffset)
             profile.BaselineExposureOffset = ReadScalarSRationalDouble(stream, bexOffset, bigEndian);
         if (ifd.Find(DngTagCode.DefaultBlackRender) is { } dbr)
