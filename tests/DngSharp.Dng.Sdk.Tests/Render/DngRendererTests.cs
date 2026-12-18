@@ -90,6 +90,31 @@ public class DngRendererTests
     }
 
     [Fact]
+    public void Quantize8_of_one_linear_render_equals_RenderRgb8()
+    {
+        var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
+        using var stream = DngMemoryStream.Wrap(dng);
+        var container = DngContainer.Parse(stream);
+        var prepared = DngRenderer.Prepare(stream, container, BuildRegistry());
+        var settings = new RenderSettings();
+
+        var linear = DngRenderer.RenderLinear(prepared, settings);
+        Assert.Equal(DngRenderer.RenderRgb8(prepared, settings), DngRenderer.Quantize8(linear, prepared.Mask));
+    }
+
+    [Fact]
+    public void RenderRgb8_rejects_hdr_settings()
+    {
+        var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
+        using var stream = DngMemoryStream.Wrap(dng);
+        var container = DngContainer.Parse(stream);
+        var prepared = DngRenderer.Prepare(stream, container, BuildRegistry());
+
+        Assert.Throws<ArgumentException>(() =>
+            DngRenderer.RenderRgb8(prepared, new RenderSettings(ToneMapToSdr: false)));
+    }
+
+    [Fact]
     public void No_profile_renders()
     {
         var pixels = new ushort[16 * 16 * 3];

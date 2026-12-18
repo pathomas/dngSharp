@@ -435,14 +435,21 @@ static class Cli
         Console.WriteLine("  Decoding and linearizing ...");
         var prepared = DngRenderer.Prepare(stream, container, registry, host, timer.Lap);
         var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode);
+        if (prepared.MaskWarning is { } maskWarning)
+            Console.WriteLine($"  ($maskWarning)");
+
+        // One color transform and tone map for every requested output.
+        var linearRgb = DngRenderer.RenderLinear(prepared, settings, host);
+        timer.Lap("color transform + tone map");
+
         var bounds = prepared.Stage3.Bounds;
         int w = (int)bounds.W, h = (int)bounds.H;
 
         if (opts.JpegOutput is { } jpegPath)
         {
             Console.WriteLine("  Encoding JPEG ...");
-            var rgbBytes = DngRenderer.RenderRgb8(prepared, settings, host);
-            timer.Lap("render 8-bit RGB");
+            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+            timer.Lap("gamma + quantize");
             var jpegBytes = JpegEncoder.Encode(rgbBytes, w, h);
             timer.Lap("JPEG encode");
             File.WriteAllBytes(jpegPath, jpegBytes);
@@ -454,8 +461,8 @@ static class Cli
             // Same 8-bit sRGB-gamma pixels as -jpeg, stored losslessly as an
             // uncompressed chunky RGB TIFF (mirrors dng_validate -tif).
             Console.WriteLine("  Writing TIFF ...");
-            var rgbBytes = DngRenderer.RenderRgb8(prepared, settings, host);
-            timer.Lap("render 8-bit RGB");
+            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+            timer.Lap("gamma + quantize");
             var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
             rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
             // Mirror dng_validate -tif: pixels stay unrotated; carry the
@@ -471,14 +478,13 @@ static class Cli
             if (opts.HdrMode)
             {
                 Console.WriteLine("  Encoding HDR WebP ...");
-                var linearRgb = DngRenderer.RenderLinear(prepared, settings, host);
                 var floatBytes = linearRgb.GetTile(linearRgb.Bounds).Memory.ToArray();
                 webpBytes = WebPEncoder.EncodeHdr(floatBytes, w, h);
             }
             else
             {
                 Console.WriteLine("  Encoding WebP ...");
-                var rgbBytes = DngRenderer.RenderRgb8(prepared, settings, host);
+                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
                 webpBytes = WebPEncoder.EncodeSdr(rgbBytes, w, h);
             }
             timer.Lap("WebP encode");

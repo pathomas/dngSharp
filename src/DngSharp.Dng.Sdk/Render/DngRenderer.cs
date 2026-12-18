@@ -33,6 +33,12 @@ public sealed class PreparedNegative
 
     /// <summary>TIFF Orientation (1–8) from IFD 0; 1 when absent.</summary>
     public uint Orientation { get; init; } = 1;
+
+    /// <summary>
+    /// Set when the file has a transparency mask that could not be applied
+    /// (for example a size mismatch). Null when the mask was used or absent.
+    /// </summary>
+    public string? MaskWarning { get; init; }
 }
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>
@@ -116,6 +122,7 @@ public static class DngRenderer
         // Crop to the "clean" rendered-image rect. DefaultCropArea is what
         // dng_render.cpp uses; fall back to ActiveArea when absent.
         var renderCrop = result.DefaultCropArea ?? result.ActiveArea;
+        string? maskWarning = null;
         if (renderCrop is { } cropRect)
         {
             simpleStage3 = ImageCrop.Crop(simpleStage3, cropRect);
@@ -129,8 +136,22 @@ public static class DngRenderer
                 if (m.Bounds.Equals(result.Stage1.Bounds))
                     maskImage = ImageCrop.Crop(m, cropRect);
                 else
+                {
                     maskImage = null;
+                    maskWarning = $"transparency mask size {m.Bounds.W}x{m.Bounds.H} != "
+                        + $"raw {result.Stage1.Bounds.W}x{result.Stage1.Bounds.H}: resize not supported, mask ignored";
+                }
             }
+        }
+
+        // The bounds check must hold even when there is no crop rect: a
+        // differently-sized mask would otherwise drive the opaque-rect crop
+        // below in the wrong coordinate space.
+        if (renderCrop is null && maskImage is { } unc && !unc.Bounds.Equals(result.Stage1.Bounds))
+        {
+            maskImage = null;
+            maskWarning = $"transparency mask size {unc.Bounds.W}x{unc.Bounds.H} != "
+                + $"raw {result.Stage1.Bounds.W}x{result.Stage1.Bounds.H}: resize not supported, mask ignored";
         }
 
         // Trim transparent fringe: keep the tightest rect that still contains
@@ -153,6 +174,7 @@ public static class DngRenderer
             Profile = result.CameraProfile,
             Shared = result.Shared,
             Orientation = ReadOrientation(container, stream),
+            MaskWarning = maskWarning,
         };
     }
 
@@ -202,11 +224,25 @@ public static class DngRenderer
     /// </summary>
     public static byte[] RenderRgb8(PreparedNegative n, RenderSettings s, DngHost? host = null)
     {
-        var linear = RenderLinear(n, s, host);
+        if (!s.ToneMapToSdr)
+            throw new ArgumentException(
+                "RenderRgb8 requires ToneMapToSdr = true; HDR linear output cannot be quantized to SDR without clipping. Use RenderLinear.",
+                nameof(s));
+        return Quantize8(RenderLinear(n, s, host), n.Mask, host);
+    }
+
+    /// <summary>
+    /// Gamma-encode and quantize an already-rendered linear image to 8-bit sRGB
+    /// interleaved RGB, compositing <paramref name="mask"/> against white.
+    /// Use this to produce several outputs from one <see cref="RenderLinear"/>.
+    /// </summary>
+    public static byte[] Quantize8(SimpleImage linear, SimpleImage? mask, DngHost? host = null)
+    {
+        ArgumentNullException.ThrowIfNull(linear);
         int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
         var rgb = new byte[w * h * 3];
         Stage3Renderer.GammaAndQuantize(linear, rgb, host);
-        MaskCompositor.CompositeAgainstWhite(rgb, n.Mask, w, h);
+        MaskCompositor.CompositeAgainstWhite(rgb, mask, w, h);
         return rgb;
     }
 
