@@ -90,3 +90,13 @@ Corrections and results from the native trace:
 - **Sparse and localised**: about 0.05% of green samples differ by more than 0.01 (27,890 of 60M). They are not at tile edges and not in the image edge rows or columns, and they cluster in certain row and column bands.
 - **Not yet isolated.** Candidates: the WarpRectilinear opcode (OpcodeList3, 184 opcodes, applied after demosaic and resampling each pixel), or a value-dependent step in the green demosaic. Native's bilinear kernel is a fixed kernel with no edge decisions, so the demosaic formula alone should not produce sparse outliers; the warp is the more likely cause.
 - **Next**: compare our stage-3 image with and without OpcodeList3 at the 27,890 failing green samples, then check the warp's green sampling against native.
+
+### Sample 03: OpcodeList3 ruled out
+
+Stage 3 rendered with and without OpcodeList3, compared to native stage 3 in the ActiveArea frame (9600 x 6376):
+
+- Green samples above 0.01 difference: **36,436 with** the opcode, **39,567 without**.
+- Removing the opcode fixes only 3 samples and breaks 3,134 more. The warp is needed, and the green errors are not caused by it.
+- Mean green difference: 0.000027 with, 0.000028 without.
+
+Remaining candidates: the green interpolation in the demosaic, or the stage-2 linearization with per-channel black levels (BlackLevelRepeatDim 2x2). Next step: check the stage-2 values at the failing green sites against native.
