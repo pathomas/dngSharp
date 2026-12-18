@@ -314,8 +314,15 @@ public static class DngRenderer
     }
 
     /// <summary>
-    /// SDR 8-bit sRGB-gamma interleaved RGB (<c>w × h × 3</c>), with the
-    /// transparency mask composited against white.
+    /// Whether the render's output space is linear: an HDR profile renders to linear light, as native
+    /// does (dng_render.cpp substitutes a linear space for HDR profiles). SDR profiles are sRGB.
+    /// </summary>
+    public static bool IsHdrOutput(PreparedNegative n, RenderSettings s) =>
+        (s.ProfileOverride ?? n.Profile)?.DynamicRange == ProfileDynamicRange.HighDynamicRange;
+
+    /// <summary>
+    /// 8-bit interleaved RGB with the transparency mask composited against white. SDR output is
+    /// sRGB-gamma encoded; an HDR profile gives linear light clipped to 0..1, matching native.
     /// </summary>
     public static byte[] RenderRgb8(PreparedNegative n, RenderSettings s, DngHost? host = null)
     {
@@ -323,7 +330,7 @@ public static class DngRenderer
             throw new ArgumentException(
                 "RenderRgb8 requires ToneMapToSdr = true; HDR linear output cannot be quantized to SDR without clipping. Use RenderLinear.",
                 nameof(s));
-        return Quantize8(RenderLinear(n, s, host), n.Mask, host);
+        return Quantize8(RenderLinear(n, s, host), n.Mask, host, IsHdrOutput(n, s));
     }
 
     /// <summary>
@@ -336,7 +343,7 @@ public static class DngRenderer
             throw new ArgumentException("RenderRgb16 requires ToneMapToSdr = true.", nameof(s));
         var linear = RenderLinear(n, s, host);
         int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
-        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear);
+        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear, IsHdrOutput(n, s));
         MaskCompositor.CompositeAgainstWhite16(rgb, n.Mask, w, h);
         return rgb;
     }
@@ -345,11 +352,11 @@ public static class DngRenderer
     /// 16-bit quantisation of an already-rendered linear image, with the mask composited
     /// against white. Use this to produce several outputs from one <see cref="RenderLinear"/>.
     /// </summary>
-    public static ushort[] Quantize16(SimpleImage linear, SimpleImage? mask, DngHost? host = null)
+    public static ushort[] Quantize16(SimpleImage linear, SimpleImage? mask, DngHost? host = null, bool linearOutput = false)
     {
         ArgumentNullException.ThrowIfNull(linear);
         int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
-        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear);
+        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear, linearOutput);
         MaskCompositor.CompositeAgainstWhite16(rgb, mask, w, h);
         return rgb;
     }
@@ -359,12 +366,12 @@ public static class DngRenderer
     /// interleaved RGB, compositing <paramref name="mask"/> against white.
     /// Use this to produce several outputs from one <see cref="RenderLinear"/>.
     /// </summary>
-    public static byte[] Quantize8(SimpleImage linear, SimpleImage? mask, DngHost? host = null)
+    public static byte[] Quantize8(SimpleImage linear, SimpleImage? mask, DngHost? host = null, bool linearOutput = false)
     {
         ArgumentNullException.ThrowIfNull(linear);
         int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
         var rgb = new byte[w * h * 3];
-        Stage3Renderer.GammaAndQuantize(linear, rgb, host);
+        Stage3Renderer.GammaAndQuantize(linear, rgb, host, linearOutput);
         MaskCompositor.CompositeAgainstWhite(rgb, mask, w, h);
         return rgb;
     }

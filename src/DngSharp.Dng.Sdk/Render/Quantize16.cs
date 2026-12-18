@@ -9,7 +9,7 @@ namespace DngSharp.Dng.Sdk.Render;
 public static class Quantize16
 {
     /// <summary>Gamma-encode and quantise to interleaved 16-bit RGB (<c>w × h × 3</c>).</summary>
-    public static ushort[] Gamma(SimpleImage linear)
+    public static ushort[] Gamma(SimpleImage linear, bool linearOutput = false)
     {
         ArgumentNullException.ThrowIfNull(linear);
         if (linear.Planes != 3)
@@ -30,7 +30,8 @@ public static class Quantize16
                 for (int p = 0; p < 3; p++)
                 {
                     float v = floats[(int)(tile.OffsetBytes(row, col, (uint)p) / 4)];
-                    double g = Stage3Renderer.SrgbGamma(System.Math.Clamp((double)v, 0.0, 1.0));
+                    double c01 = System.Math.Clamp((double)v, 0.0, 1.0);
+                    double g = linearOutput ? c01 : Stage3Renderer.SrgbGamma(c01);
                     rgb[(r * w + c) * 3 + p] = (ushort)(g * 65535.0 + 0.5);
                 }
             }

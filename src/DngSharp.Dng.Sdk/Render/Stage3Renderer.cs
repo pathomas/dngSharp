@@ -426,8 +426,9 @@ public static class Stage3Renderer
     /// <param name="src">Float32 linear-sRGB SimpleImage.</param>
     /// <param name="dest">Pre-allocated byte buffer (must be width×height×3 bytes).</param>
     /// <param name="host">Optional host for cancellation and thread count.</param>
+    /// <param name="linearOutput">True writes linear light clipped to 0..1 (HDR output) instead of sRGB.</param>
     /// <returns>Span over <paramref name="dest"/> filled with gamma-encoded UInt8 pixels.</returns>
-    public static Span<byte> GammaAndQuantize(SimpleImage src, byte[] dest, DngHost? host = null)
+    public static Span<byte> GammaAndQuantize(SimpleImage src, byte[] dest, DngHost? host = null, bool linearOutput = false)
     {
         ArgumentNullException.ThrowIfNull(src);
         ArgumentNullException.ThrowIfNull(dest);
@@ -459,7 +460,8 @@ public static class Stage3Renderer
                 int d = destRow + (int)p;
                 for (int c = 0; c < w; c++, d += 3)
                 {
-                    double g = SrgbGamma(System.Math.Clamp((double)floats[off + c * colStep], 0.0, 1.0));
+                    double v = System.Math.Clamp((double)floats[off + c * colStep], 0.0, 1.0);
+                    double g = linearOutput ? v : SrgbGamma(v);
                     dest[d] = (byte)(g * 255.0 + 0.5);
                 }
             }

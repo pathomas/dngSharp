@@ -393,6 +393,7 @@ static class Cli
 
         // One color transform and tone map for every requested output.
         var linearRgb = DngRenderer.RenderLinear(prepared, settings, host);
+        bool linearOutput = DngRenderer.IsHdrOutput(prepared, settings);
         timer.Lap("color transform + tone map");
 
         var bounds = prepared.Stage3.Bounds;
@@ -401,7 +402,7 @@ static class Cli
         if (opts.JpegOutput is { } jpegPath)
         {
             Console.WriteLine("  Encoding JPEG ...");
-            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
             timer.Lap("gamma + quantize");
             var jpegBytes = JpegEncoder.Encode(rgbBytes, w, h);
             timer.Lap("JPEG encode");
@@ -415,7 +416,7 @@ static class Cli
             if (opts.SixteenBit)
             {
                 // 16-bit sRGB, same transfer as 8-bit (dng_validate -16).
-                var rgb16 = DngRenderer.Quantize16(linearRgb, prepared.Mask, host);
+                var rgb16 = DngRenderer.Quantize16(linearRgb, prepared.Mask, host, linearOutput);
                 timer.Lap("render 16-bit RGB");
                 var bytes16 = new byte[rgb16.Length * 2];
                 Buffer.BlockCopy(rgb16, 0, bytes16, 0, bytes16.Length);
@@ -427,7 +428,7 @@ static class Cli
             {
                 // Same 8-bit sRGB-gamma pixels as -jpeg, stored losslessly as an
                 // uncompressed chunky RGB TIFF (mirrors dng_validate -tif).
-                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
                 timer.Lap("gamma + quantize");
                 var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
                 rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
@@ -442,7 +443,7 @@ static class Cli
         if (opts.PngOutput is { } pngPath)
         {
             Console.WriteLine("  Encoding PNG ...");
-            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
             timer.Lap("gamma + quantize");
             var pngBytes = PngEncoder.Encode(rgbBytes, w, h);
             timer.Lap("PNG encode");
@@ -462,7 +463,7 @@ static class Cli
             else
             {
                 Console.WriteLine("  Encoding WebP ...");
-                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
                 webpBytes = WebPEncoder.EncodeSdr(rgbBytes, w, h);
             }
             timer.Lap("WebP encode");
