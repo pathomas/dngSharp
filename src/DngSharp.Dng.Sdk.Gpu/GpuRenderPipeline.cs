@@ -22,13 +22,15 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="ToneCurve">Optional <c>ProfileToneCurve</c> control points. Applied in
 /// the render step and — mirroring the CPU pipeline — again by the SDR tone-map step.</param>
 /// <param name="ToneMapToSdr">Run the HDR→SDR tone map (false = HDR/linear output).</param>
+/// <param name="NativeSdrTone">Apply the tone curve in native SDR order (ProPhoto, hue-preserving). False keeps the legacy per-channel order that Stage3Renderer uses by default.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
     OutputColorSpace ColorSpace = OutputColorSpace.Srgb,
     HueSatMap? HueSatMap = null,
     (double Input, double Output)[]? ToneCurve = null,
-    bool ToneMapToSdr = true);
+    bool ToneMapToSdr = true,
+    bool NativeSdrTone = false);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -84,7 +86,12 @@ public sealed class GpuRenderPipeline : IDisposable
     // ── Resident end-to-end path ──────────────────────────────────────────────
 
     /// <summary>
-    /// Stage 1 → interleaved SDR RGB8 entirely on device. Returns
+    /// Stage 1 → interleaved SDR RGB8 entirely on device. This implements the
+    /// <c>Stage3Renderer</c> chain only: it does not apply the exposure ramp or
+    /// Adobe's default ACR3 tone curve that <c>DngRenderer</c> uses for SDR output,
+    /// so its SDR output differs from <c>DngRenderer</c>'s, which uses the ramp and the default curve.
+    /// Use the CPU renderer for DngRenderer-equivalent output.
+    /// Returns
     /// <c>crop.W × crop.H × 3</c> bytes (crop defaults to the full image).
     /// </summary>
     public byte[] RenderToRgb8(
@@ -339,11 +346,12 @@ public sealed class GpuRenderPipeline : IDisposable
             p.SatDivisions = hsm.SatDivisions;
             p.ValDivisions = hsm.ValDivisions;
         }
-        if (render.HueSatMap is not null || render.ToneCurve is not null)
+        if (render.HueSatMap is not null || render.NativeSdrTone)
         {
             a = Stage3Renderer.CameraToOutputSpace(render.CameraToXyzD50, OutputColorSpace.ProPhotoRgb);
             b = Stage3Renderer.ProPhotoToOutputSpace(render.ColorSpace);
             p.HasHueSatMap = 1;
+            p.NativeTone = render.NativeSdrTone ? 1 : 0;
         }
         else
         {

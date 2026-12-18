@@ -39,6 +39,12 @@ public sealed class PreparedNegative
     /// (for example a size mismatch). Null when the mask was used or absent.
     /// </summary>
     public string? MaskWarning { get; init; }
+
+    /// <summary>
+    /// True when the file is output-referred (ColorimetricReference is set). Native then
+    /// uses no shadow ramp and an identity default tone curve.
+    /// </summary>
+    public bool OutputReferred { get; init; }
 }
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>
@@ -175,6 +181,7 @@ public static class DngRenderer
             Shared = result.Shared,
             Orientation = ReadOrientation(container, stream),
             MaskWarning = maskWarning,
+            OutputReferred = IsOutputReferred(container, stream),
         };
     }
 
@@ -224,14 +231,16 @@ public static class DngRenderer
         // units of 0.001 (native dng_render::Render). The black point is capped
         // below white.
         // DefaultBlackRender = None turns the shadow ramp off (native fShadows = 0).
-        double shadows = profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
+        double shadows = n.OutputReferred || profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
         double black = System.Math.Min(shadows * 1.0 * 1.0 * 0.001, 0.99 * white);
         var ramp = new ExposureRamp(white, black, black, supportOverrange);
         var exposureTone = new ExposureTone(exposure);
 
+        // Native: output-referred files start from an identity curve; a profile curve
+        // overrides either default.
         Func<double, double> toneCurve = profile?.ToneCurve is { } tc
             ? (x => HdrToneMapper.EvaluateCurve(x, tc))
-            : Acr3DefaultToneCurve.Evaluate;
+            : n.OutputReferred ? (x => x) : Acr3DefaultToneCurve.Evaluate;
 
         return Stage3Renderer.Render(
             n.Stage3,
@@ -242,7 +251,8 @@ public static class DngRenderer
             colorSpace: s.ColorSpace,
             hueSatMap: hueSatMap,
             ramp: ramp,
-            exposureTone: exposureTone);
+            exposureTone: exposureTone,
+            nativeSdrTone: true);
     }
 
     /// <summary>
@@ -271,6 +281,13 @@ public static class DngRenderer
         Stage3Renderer.GammaAndQuantize(linear, rgb, host);
         MaskCompositor.CompositeAgainstWhite(rgb, mask, w, h);
         return rgb;
+    }
+
+    private static bool IsOutputReferred(DngContainer container, DngStream stream)
+    {
+        if (container.TopLevelIfds.Count == 0) return false;
+        var entry = container.TopLevelIfds[0].Find(DngTagCode.ColorimetricReference);
+        return entry is not null && entry.GetScalarUInt(stream.BigEndian) != 0;
     }
 
     /// <summary>TIFF Orientation (1–8) from IFD 0, or 1 (normal) if absent.</summary>

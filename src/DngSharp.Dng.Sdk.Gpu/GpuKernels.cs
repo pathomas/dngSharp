@@ -44,6 +44,7 @@ public struct RenderParams
     public float ExposureScale;
 
     public int HasHueSatMap;
+    public int NativeTone;
     public int HueDivisions;
     public int SatDivisions;
     public int ValDivisions;
@@ -210,36 +211,82 @@ public static class GpuKernels
         float og = p.A10 * r + p.A11 * g + p.A12 * b;
         float ob = p.A20 * r + p.A21 * g + p.A22 * b;
 
-        // Native order (dng_render.cpp): ProPhoto -> HSV -> exposure -> tone -> output.
-        // HasHueSatMap means the ProPhoto split is active; the HSV table is applied
-        // only when one is supplied.
+        // HasHueSatMap = the ProPhoto split is active. HSV only when a table is given.
         if (p.HasHueSatMap != 0 && hsm.Length > 0)
             ApplyHueSatMap(hsm, p, ref or, ref og, ref ob);
 
-        or *= p.ExposureScale;
-        og *= p.ExposureScale;
-        ob *= p.ExposureScale;
-
-        if (curveIn.Length > 0)
+        if (p.NativeTone != 0)
         {
-            or = EvaluateCurve(or, curveIn, curveOut);
-            og = EvaluateCurve(og, curveIn, curveOut);
-            ob = EvaluateCurve(ob, curveIn, curveOut);
-        }
+            // Native SDR order: exposure, the hue-preserving tone on ProPhoto, then the
+            // output matrix. (The exposure ramp is not on the GPU; see RenderToRgb8.)
+            or *= p.ExposureScale;
+            og *= p.ExposureScale;
+            ob *= p.ExposureScale;
 
-        if (p.HasHueSatMap != 0)
-        {
+            if (curveIn.Length > 0)
+                RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut);
+
             float pr = or, pg = og, pb = ob;
             or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
             og = p.B10 * pr + p.B11 * pg + p.B12 * pb;
             ob = p.B20 * pr + p.B21 * pg + p.B22 * pb;
         }
+        else
+        {
+            // Legacy order: output matrix, scale, then the curve per channel in output space.
+            if (p.HasHueSatMap != 0)
+            {
+                float pr = or, pg = og, pb = ob;
+                or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
+                og = p.B10 * pr + p.B11 * pg + p.B12 * pb;
+                ob = p.B20 * pr + p.B21 * pg + p.B22 * pb;
+            }
 
+            or *= p.ExposureScale;
+            og *= p.ExposureScale;
+            ob *= p.ExposureScale;
+
+            if (curveIn.Length > 0)
+            {
+                or = EvaluateCurve(or, curveIn, curveOut);
+                og = EvaluateCurve(og, curveIn, curveOut);
+                ob = EvaluateCurve(ob, curveIn, curveOut);
+            }
+        }
         int dstPlane = p.CropWidth * p.CropHeight;
         dst[i] = or;
         dst[i + dstPlane] = og;
         dst[i + 2 * dstPlane] = ob;
     }
+
+    /// <summary>
+    /// Hue-preserving tone (mirrors <c>Stage3Renderer.RgbTone</c>): the curve is
+    /// applied to the max and min channels, the middle channel is interpolated.
+    /// </summary>
+    private static void RgbToneGpu(ref float r, ref float g, ref float b, ArrayView<float> cin, ArrayView<float> cout)
+    {
+        if (!(r >= 0f)) r = 0f; if (r > 1f) r = 1f;
+        if (!(g >= 0f)) g = 0f; if (g > 1f) g = 1f;
+        if (!(b >= 0f)) b = 0f; if (b > 1f) b = 1f;
+
+        float mx = XMath.Max(r, XMath.Max(g, b));
+        float mn = XMath.Min(r, XMath.Min(g, b));
+        if (mx <= mn)
+        {
+            float c = EvaluateCurve(mx, cin, cout);
+            r = c; g = c; b = c;
+            return;
+        }
+
+        float tmx = EvaluateCurve(mx, cin, cout);
+        float tmn = EvaluateCurve(mn, cin, cout);
+        r = MapTone(r, mx, mn, tmx, tmn);
+        g = MapTone(g, mx, mn, tmx, tmn);
+        b = MapTone(b, mx, mn, tmx, tmn);
+    }
+
+    private static float MapTone(float x, float mx, float mn, float tmx, float tmn) =>
+        x == mx ? tmx : x == mn ? tmn : tmn + (tmx - tmn) * (x - mn) / (mx - mn);
 
     /// <summary>Piecewise-linear lookup; mirrors <c>HdrToneMapper.EvaluateCurve</c>.</summary>
     private static float EvaluateCurve(float x, ArrayView<float> cin, ArrayView<float> cout)

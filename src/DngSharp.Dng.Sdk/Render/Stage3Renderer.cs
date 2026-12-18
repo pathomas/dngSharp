@@ -290,6 +290,7 @@ public static class Stage3Renderer
     /// (non-SIMD) path when present.</param>
     /// <param name="ramp">Optional exposure ramp (native <c>dng_function_exposure_ramp</c>). When set it replaces the plain <paramref name="baselineExposure"/> scale.</param>
     /// <param name="exposureTone">Optional negative-exposure darkening applied before <paramref name="toneCurve"/> (native <c>dng_function_exposure_tone</c>).</param>
+    /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
     public static SimpleImage Render(
         DngImage stage3,
@@ -300,7 +301,8 @@ public static class Stage3Renderer
         OutputColorSpace colorSpace = OutputColorSpace.Srgb,
         HueSatMap? hueSatMap = null,
         ExposureRamp? ramp = null,
-        ExposureTone? exposureTone = null)
+        ExposureTone? exposureTone = null,
+        bool nativeSdrTone = false)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -308,11 +310,14 @@ public static class Stage3Renderer
         double exposureScale = System.Math.Pow(2.0, baselineExposure);
         var output = new SimpleImage(stage3.Bounds, 3, PixelType.Float32);
 
-        // Native-ordered pixel pipeline when any ProPhoto-stage operation is
-        // present: exposure ramp (replaces the plain scale), then the tone curve.
+        // Native SDR order (dng_render.cpp): the exposure ramp replaces the plain
+        // scale, then the tone curve runs on the ProPhoto triple with the
+        // hue-preserving max/min/mid rule (DoBaselineRGBTone). The legacy order
+        // (HDR, and direct callers that do not opt in) applies the curve per
+        // channel after the output matrix, exactly as before.
         Func<double, double>? exposureFunc = null;
         Func<double, double>? toneChain = toneCurve;
-        if (ramp is not null || exposureTone is not null)
+        if (nativeSdrTone)
         {
             exposureFunc = ramp is null ? null : ramp.Evaluate;
             if (exposureTone is not null)
@@ -326,7 +331,7 @@ public static class Stage3Renderer
             }
         }
 
-        if (hueSatMap is null && toneChain is null && exposureFunc is null)
+        if (hueSatMap is null && !nativeSdrTone)
         {
             var combined = CameraToOutputSpace(cameraToXyzD50, colorSpace);
             var task = new RenderTask(stage3, output, combined, exposureScale, toneCurve,
@@ -335,19 +340,48 @@ public static class Stage3Renderer
         }
         else
         {
-            // Split camera→output into camera→ProPhotoRGB (apply HueSatMap
-            // here, matching the native reference-RGB stage) and a fixed
-            // ProPhotoRGB→output matrix. Mathematically equivalent to the
-            // single combined matrix above when no HueSatMap is present.
+            // Split camera→output into camera→ProPhotoRGB and a fixed
+            // ProPhotoRGB→output matrix, so the HueSatMap and tone run in ProPhoto.
             var cameraToProPhoto = CameraToOutputSpace(cameraToXyzD50, OutputColorSpace.ProPhotoRgb);
             var proPhotoToOutput = ProPhotoToOutputSpace(colorSpace);
             var task = new HueSatMapRenderTask(stage3, output, cameraToProPhoto, proPhotoToOutput,
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
-                                                host?.MaxTileEdgePixels ?? 256);
+                                                nativeSdrTone, host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
         return output;
+    }
+
+    /// <summary>
+    /// Hue-preserving tone curve on an RGB triple, as native
+    /// <c>RefBaselineRGBTone</c> (dng_reference.cpp): the curve is applied to the
+    /// max and min channels, and the middle channel is interpolated between them
+    /// by its position. Inputs are pinned to 0..1 first (SDR only).
+    /// </summary>
+    public static void RgbTone(ref double r, ref double g, ref double b, Func<double, double> curve)
+    {
+        r = Pin01(r);
+        g = Pin01(g);
+        b = Pin01(b);
+
+        double mx = System.Math.Max(r, System.Math.Max(g, b));
+        double mn = System.Math.Min(r, System.Math.Min(g, b));
+        if (mx <= mn)
+        {
+            double c = curve(mx);
+            r = g = b = c;
+            return;
+        }
+
+        double tmx = curve(mx);
+        double tmn = curve(mn);
+        r = Map(r);
+        g = Map(g);
+        b = Map(b);
+
+        double Map(double x) => x == mx ? tmx : x == mn ? tmn : tmn + (tmx - tmn) * (x - mn) / (mx - mn);
+        static double Pin01(double x) => double.IsNaN(x) ? 0.0 : System.Math.Clamp(x, 0.0, 1.0);
     }
 
     // ── sRGB gamma & quantize helpers ──────────────────────────────────────────
@@ -610,6 +644,7 @@ public static class Stage3Renderer
         double exposureScale,
         Func<double, double>? exposureFunc,
         Func<double, double>? toneCurve,
+        bool toneInProPhoto,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
@@ -697,31 +732,49 @@ public static class Stage3Renderer
 
             hueSatMap?.Apply(ref pr, ref pg, ref pb);
 
-            // Exposure and tone are applied in ProPhoto, before the output matrix,
-            // as native does (dng_render.cpp: HSV → exposure ramp → tone curve → final space).
-            if (exposureFunc is not null)
+            if (toneInProPhoto)
             {
-                pr = exposureFunc(pr);
-                pg = exposureFunc(pg);
-                pb = exposureFunc(pb);
+                // Native order: exposure (ramp or scale), then the hue-preserving tone
+                // on ProPhoto, then the output matrix (dng_render.cpp).
+                if (exposureFunc is not null)
+                {
+                    pr = exposureFunc(pr);
+                    pg = exposureFunc(pg);
+                    pb = exposureFunc(pb);
+                }
+                else
+                {
+                    pr *= exposureScale;
+                    pg *= exposureScale;
+                    pb *= exposureScale;
+                }
+
+                if (toneCurve is not null)
+                    Stage3Renderer.RgbTone(ref pr, ref pg, ref pb, toneCurve);
+
+                or = _b00 * pr + _b01 * pg + _b02 * pb;
+                og = _b10 * pr + _b11 * pg + _b12 * pb;
+                ob = _b20 * pr + _b21 * pg + _b22 * pb;
             }
             else
             {
-                pr *= exposureScale;
-                pg *= exposureScale;
-                pb *= exposureScale;
-            }
+                // Legacy order (HDR and direct callers): output matrix, scale, then the
+                // curve per channel in output space.
+                or = _b00 * pr + _b01 * pg + _b02 * pb;
+                og = _b10 * pr + _b11 * pg + _b12 * pb;
+                ob = _b20 * pr + _b21 * pg + _b22 * pb;
 
-            if (toneCurve is not null)
-            {
-                pr = toneCurve(pr);
-                pg = toneCurve(pg);
-                pb = toneCurve(pb);
-            }
+                or *= exposureScale;
+                og *= exposureScale;
+                ob *= exposureScale;
 
-            or = _b00 * pr + _b01 * pg + _b02 * pb;
-            og = _b10 * pr + _b11 * pg + _b12 * pb;
-            ob = _b20 * pr + _b21 * pg + _b22 * pb;
+                if (toneCurve is not null)
+                {
+                    or = toneCurve(or);
+                    og = toneCurve(og);
+                    ob = toneCurve(ob);
+                }
+            }
         }
     }
 }
