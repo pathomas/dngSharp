@@ -73,3 +73,11 @@ Run with `DNG_GOLDEN_LARGE=1 DNG_GOLDEN_REQUIRED=1` after building libjxl with V
 - **Sample 02 (JPEG-XL linear float):** size fixed in `085a26f` (4667 x 7000 now matches native). Colour fails: mean dE 9.5, p99 19.8. The top rows clip out-of-gamut values to 0 where native does not (ours R 1.4 vs native 33 in rows 0-1000; a third of values clipped). This is the same out-of-gamut family as the synthetic bright-band finding. **Top open item.**
 - **Sample 03 (JPEG-XL Bayer):** mean dE 0.527, p99 3.005 against a threshold of 3.0, max 47.9. Marginal miss, not yet investigated.
 - The mask on sample 02 is opaque everywhere (alpha about 1), so it is not the cause.
+
+## 5. Out-of-gamut and shadows (2026-12-18, later)
+
+Corrections and results from the native trace:
+
+- **Sample 02 was not out-of-gamut.** Its top-band error came from the shadow-ramp black point. The file sets ShadowScale 0.1; we hard-coded 1.0, which crushed the shadows ten times too hard. Fixed in `13ee5c1`. Sample 02 now passes its golden thresholds.
+- **Native's camera clip and ProPhoto pin** (RefBaselineABCtoRGB: clip each camera channel to the camera white, convert, pin ProPhoto to [0, 1]) were missing on both CPU and GPU. Added in `13ee5c1`. Measured effect: the synthetic gradient improves (mean |diff| 0.026 -> 0.021); sample 02 barely moves.
+- **Sample 03 (Bayer)** is the remaining golden failure (p99 3.005 vs 3.0). Its worst pixels are dark (stage-3 values 0.01 to 0.13) with large hue differences (for example, native green 135 where we have 66). The golden for the stage-3 image is not present, so `GoldenBayerDiffTests` skips silently. A native stage-3 reference is being generated to check whether the demosaic differs.
