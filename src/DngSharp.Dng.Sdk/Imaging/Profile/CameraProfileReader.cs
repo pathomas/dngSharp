@@ -61,6 +61,11 @@ public static class CameraProfileReader
                 : null,
         };
 
+        if (ifd.Find(DngTagCode.BaselineExposureOffset) is { } bexOffset)
+            profile.BaselineExposureOffset = ReadScalarSRationalDouble(stream, bexOffset, bigEndian);
+        if (ifd.Find(DngTagCode.DefaultBlackRender) is { } dbr)
+            profile.DefaultBlackRender = dbr.GetScalarUInt(bigEndian) == 1 ? DefaultBlackRender.None : DefaultBlackRender.Auto;
+
         // ProfileHueSatMapDims applies to all Data1/2/3 tables in the profile.
         (int Hue, int Sat, int Val)? hsmDims = ifd.Find(DngTagCode.ProfileHueSatMapDims) is { } dimsEntry
             ? ReadHueSatMapDims(stream, dimsEntry, bigEndian)

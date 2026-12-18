@@ -26,3 +26,13 @@ public enum GainTableSource
     /// <summary><c>ProfileGainTableMap2</c> in the Camera Profile IFD (DNG 1.7). Highest precedence.</summary>
     CameraProfileIfd,
 }
+
+/// <summary>
+/// DefaultBlackRender (DNG 1.7, tag 0xC7A6). <see cref="Auto"/> keeps native's
+/// default shadow ramp; <see cref="None"/> turns it off.
+/// </summary>
+public enum DefaultBlackRender : uint
+{
+    Auto = 0,
+    None = 1,
+}

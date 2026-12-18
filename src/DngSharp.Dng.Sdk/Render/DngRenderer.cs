@@ -191,7 +191,9 @@ public static class DngRenderer
         var profile = s.ProfileOverride ?? n.Profile;
 
         var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(profile, n.Shared);
-        double baselineExposure = n.Shared.BaselineExposure;
+        // Total baseline exposure: the shared value plus the profile offset
+        // (native TotalBaselineExposure).
+        double baselineExposure = n.Shared.BaselineExposure + (profile?.BaselineExposureOffset ?? 0.0);
 
         HueSatMap? hueSatMap = null;
         if (profile is { } p && p.Illuminants.Count > 0)
@@ -221,7 +223,8 @@ public static class DngRenderer
         // fShadows = 5.0 scaled by ShadowScale (1.0) and Stage3Gain (1.0), in
         // units of 0.001 (native dng_render::Render). The black point is capped
         // below white.
-        const double shadows = 5.0;
+        // DefaultBlackRender = None turns the shadow ramp off (native fShadows = 0).
+        double shadows = profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
         double black = System.Math.Min(shadows * 1.0 * 1.0 * 0.001, 0.99 * white);
         var ramp = new ExposureRamp(white, black, black, supportOverrange);
         var exposureTone = new ExposureTone(exposure);
