@@ -111,3 +111,13 @@ Remaining candidates: the green interpolation in the demosaic, or the stage-2 li
 ### gradient_be measured
 
 Big-endian 40 x 24 gradient, against `dng_validate -tif`: mean |diff| 0.017, max 1. Its little-endian twin gives the same result, and the two byte orders produce identical output in both renderers.
+
+### Sample 03: green sites, demosaic and warp (follow-up)
+
+Corrects the previous note. Native's green is warped too, so "green is unwarped" was wrong.
+
+- **Native keeps the raw sample at 99.54% of green sites** (30,464,144 of 30,604,800). Our demosaic keeps it at every green site. So the difference is native changing green at about 0.39% of green sites (118,396).
+- **The changed sites do not form a fixed blend** with the diagonal green neighbours. The ratio (native - raw) / (diagonal average - raw) has p10 -0.09, median 0.81, p90 1.94. A sub-pixel displacement would give a stable ratio, so this is not a simple displacement.
+- **They are not at the file's tile edges** (tiles 1280 x 1440). Along the top rows they recur every ~506 columns, which matches no tile size in the file.
+- **Likely location**: the WarpRectilinear resample, applied to green with its identity coefficients but still resampled (possibly with a sub-pixel centre offset). Not confirmed.
+- **Next experiment**: evaluate our warp on the green plane with a resample at zero displacement, and check whether that reproduces native's changed values at the 118,396 sites.
