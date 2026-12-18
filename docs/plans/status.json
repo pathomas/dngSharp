@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "c4e8c6a",
-  "head_subject": "Update the dashboard after the D55 default and review fixes",
-  "commits_on_branch": 54,
-  "updated": "2026-12-18T12:41:15-08:00",
+  "head": "d2b26b2",
+  "head_subject": "Record the white-point plan results and close W6",
+  "commits_on_branch": 55,
+  "updated": "2026-12-18T12:45:34-08:00",
   "tests": {
     "sdk": {
       "passed": 787,
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "Camera white-point plan complete (W1-W6); open items on the dashboard",
+  "current": "Remaining work re-evaluated; next: CctRobertson vs dng_temperature",
   "tasks": [
     {
       "id": "F1",
@@ -143,7 +143,7 @@
       "commits": [
         "6ddef5f"
       ],
-      "review": "pending"
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
     },
     {
       "id": "F13",
@@ -153,7 +153,7 @@
       "commits": [
         "92fb424"
       ],
-      "review": "pending",
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)",
       "note": "samples 05-08 now match (G3); 12-13 at 1.49 (look table and HSM)"
     },
     {
@@ -164,7 +164,7 @@
       "commits": [
         "dc3fd52"
       ],
-      "review": "pending"
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
     },
     {
       "id": "G2",
@@ -185,7 +185,7 @@
       "commits": [
         "62239ea"
       ],
-      "review": "pending"
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
     },
     {
       "id": "G4",
@@ -205,7 +205,7 @@
       "commits": [
         "421d133"
       ],
-      "review": ""
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
     },
     {
       "id": "G6",
@@ -214,7 +214,8 @@
       "status": "done",
       "commits": [
         "2a884f8"
-      ]
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
     },
     {
       "id": "G7",
@@ -223,7 +224,8 @@
       "status": "done",
       "commits": [
         "d1c4a1a"
-      ]
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
     },
     {
       "id": "G8",
@@ -349,17 +351,16 @@
     }
   ],
   "open": [
-    "Review pending: F12, F13, G1, G3, G5, G6, G7 (F7-F11 reviewed and fixed in 92fb424)",
-    "G8-G11 (semantic masks, masked compositing, native check of RGB tables, write-back) not started",
-    "GPU kernel does not apply the gain map or RGB tables yet (backend declines them)",
-    "T1-T4 (profile compare tool) not started",
-    "TODO.md not yet updated for completed items",
-    "Flaky test: GradientDngTests uses fixed file names",
-    "Native check still needed: F4, F5, F7, F9 round trip",
-    "Samples 12-13 at mean dE 1.49: look table (36x8x16) and HueSatMap (90x30) under investigation",
+    "Remaining work is in docs/plans/remaining-work.md (replaces the earlier open list)",
     "White point: CctRobertson not yet checked against native dng_temperature",
-    "White point: in-memory profiles without WhitePoint use the Planckian point (native always has a white)",
-    "White point: W2 review fixes and W5 share one commit (42ee90a), because they touch the same files",
-    "Flaky: GoldenParallelPipelineTests gradient_1500x1000 exit 111 once in a full run; not reproduced in 4 isolated runs"
+    "White point: DCP profiles do not read their own calibration signature",
+    "Decision: big-endian float RGB-table samples (native host order vs spec order)",
+    "Decision: golden tests report Passed for a missing golden unless DNG_GOLDEN_REQUIRED=1 is set in CI",
+    "G8-G11 (semantic masks, masked compositing, native RGB-table check, write-back) not started",
+    "T1-T4 (profile compare tool) not started",
+    "GPU kernel does not apply the gain map or RGB tables (backend declines them)",
+    "Samples 12-13 at mean dE 1.49 (look table and HueSatMap) not diagnosed",
+    "Flaky: GradientDngTests uses fixed file names",
+    "TODO.md not yet updated for completed items"
   ]
 }
