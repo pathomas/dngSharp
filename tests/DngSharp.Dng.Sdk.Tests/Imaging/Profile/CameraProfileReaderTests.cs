@@ -28,7 +28,7 @@ public class CameraProfileReaderTests
 
         Assert.NotNull(profile);
         Assert.NotEmpty(profile!.Illuminants);
-        Assert.Equal(5003.0, profile.Illuminants[0].Kelvin);
+        Assert.Equal(5000.0, profile.Illuminants[0].Kelvin); // EXIF code 23 (D50): native IlluminantToTemperature
         Assert.NotNull(profile.Illuminants[0].ColorMatrix);
         Assert.NotNull(profile.Illuminants[0].ForwardMatrix);
         AssertMatrixHasNonZeroEntry(profile.Illuminants[0].ColorMatrix!);

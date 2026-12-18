@@ -1,5 +1,6 @@
 using DngSharp.Dng.Sdk.Color;
 using DngSharp.Dng.Sdk.Color.Cct;
+using DngSharp.Dng.Sdk.Hashing;
 using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Math;
 using DngSharp.Dng.Sdk.Metadata;
@@ -95,9 +96,10 @@ public class CameraWhitePointTests
 
         var ones = DngVector.Of(1, 1, 1);
         var xyz = n * ones;
-        Assert.Equal(0.9642, xyz[0], 4);
-        Assert.Equal(1.0, xyz[1], 4);
-        Assert.Equal(0.8249, xyz[2], 4);
+        // Native PCS white is XYtoXYZ(D50 = 0.3457, 0.3585): (0.964296, 1, 0.825105).
+        Assert.Equal(0.964296, xyz[0], 5);
+        Assert.Equal(1.0, xyz[1], 5);
+        Assert.Equal(0.825105, xyz[2], 5);
     }
 
     [Fact]
@@ -133,5 +135,69 @@ public class CameraWhitePointTests
 
         Assert.Throws<ArgumentException>(() =>
             CameraWhitePoint.NeutralToXy(profile, new DngShared(), DngVector.Of(1, 1)));
+    }
+
+    [Fact]
+    public void Bradford_map_to_the_same_white_is_identity()
+    {
+        var m = CameraWhitePoint.MapWhiteMatrix(XyCoord.D50, XyCoord.D50);
+
+        AssertClose(DngMatrix.Identity3x3(), m, 1e-9);
+    }
+
+    [Fact]
+    public void Identity_colour_matrix_at_d50_gives_identity_camera_to_pcs()
+    {
+        var m = CameraWhitePoint.CameraToPcsFromColorMatrix(DngMatrix.Identity3x3(), XyCoord.D50);
+
+        AssertClose(DngMatrix.Identity3x3(), m, 1e-9);
+    }
+    [Theory]
+    [InlineData(10u, 6500.0)]   // Cloudy weather is D65 in native, not 5500
+    [InlineData(2u, 4150.0)]    // Fluorescent is 4150 K in native
+    [InlineData(19u, 6500.0)]   // Standard light C
+    [InlineData(23u, 5000.0)]   // D50
+    [InlineData(21u, 6500.0)]   // D65
+    public void Native_illuminant_temperatures(uint code, double kelvin)
+    {
+        Assert.True(NativeIlluminants.TryGet(code, out double got, out _));
+        Assert.Equal(kelvin, got);
+    }
+
+    [Theory]
+    [InlineData(0u)]    // unknown: no temperature, single-illuminant model
+    [InlineData(255u)]  // other: needs IlluminantData, not supported here
+    public void Unknown_illuminant_codes_have_no_temperature(uint code)
+    {
+        Assert.False(NativeIlluminants.TryGet(code, out double kelvin, out _));
+        Assert.Equal(0.0, kelvin);
+    }
+
+    [Fact]
+    public void Illuminant_without_color_matrix_is_ignored_for_the_dual_blend()
+    {
+        var m1 = Diag(0.7, 1.0, 0.6);
+        var profile = new DngCameraProfile();
+        profile.Illuminants.Add(Illuminant(2850, m1));
+        profile.Illuminants.Add(new CalibrationIlluminant { Kelvin = 6504, ForwardMatrix = Diag(0.9, 1.0, 1.1) });
+
+        var result = CameraWhitePoint.FindXyzToCamera(profile, new DngShared(), CctRobertson.TemperatureTintToXy(6504, 0));
+
+        AssertClose(m1, result.ColorMatrix, 1e-12);
+    }
+
+    [Fact]
+    public void Camera_calibration_applies_only_when_signatures_match()
+    {
+        var cm = Diag(0.8, 1.0, 0.9);
+        var cc = Diag(1.1, 1.0, 1.0);
+        var profile = new DngCameraProfile();
+        profile.Illuminants.Add(new CalibrationIlluminant { Kelvin = 5000, ColorMatrix = cm, CameraCalibration = cc });
+
+        var matching = new DngShared();   // both signatures default, so equal
+        var mismatched = new DngShared { CameraCalibrationSignature = DngFingerprint.MD5(new byte[] { 1, 2, 3 }) };
+
+        AssertClose(Diag(0.8 * 1.1, 1.0, 0.9), CameraWhitePoint.FindXyzToCamera(profile, matching, XyCoord.D65).ColorMatrix, 1e-12);
+        AssertClose(cm, CameraWhitePoint.FindXyzToCamera(profile, mismatched, XyCoord.D65).ColorMatrix, 1e-12);
     }
 }

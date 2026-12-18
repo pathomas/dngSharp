@@ -167,9 +167,11 @@ public static class CameraProfileReader
         var forwardTag = index == 1 ? DngTagCode.ForwardMatrix1 : DngTagCode.ForwardMatrix2;
         var calibrationTag = index == 1 ? DngTagCode.CameraCalibration1 : DngTagCode.CameraCalibration2;
 
-        double? kelvin = ifd.Find(illuminantTag) is { } illuminantEntry
-            ? ExifLightSourceToKelvin(illuminantEntry.GetScalarUInt(bigEndian))
-            : null;
+        // Native: an absent LightSource is lsUnknown (0 K), not a default temperature.
+        uint lightCode = ifd.Find(illuminantTag) is { } illuminantEntry
+            ? illuminantEntry.GetScalarUInt(bigEndian)
+            : 0u;
+        NativeIlluminants.TryGet(lightCode, out double resolvedKelvin, out XyCoord whitePoint);
 
         var colorMatrix = ReadColorLikeMatrix(stream, ifd.Find(colorTag), bigEndian);
         var forwardMatrix = ReadColorLikeMatrix(stream, ifd.Find(forwardTag), bigEndian);
@@ -181,14 +183,10 @@ public static class CameraProfileReader
         if (colorMatrix is null && forwardMatrix is null)
             return null;
 
-        double resolvedKelvin = kelvin ?? 5000.0;
-
         return new CalibrationIlluminant
         {
             Kelvin = resolvedKelvin,
-            WhitePoint = resolvedKelvin > 0.0
-                ? CctRobertson.TemperatureTintToXy(resolvedKelvin, 0.0)
-                : XyCoord.D50,
+            WhitePoint = whitePoint,
             ColorMatrix = colorMatrix,
             ForwardMatrix = forwardMatrix,
             CameraCalibration = cameraCalibration,
@@ -494,22 +492,4 @@ public static class CameraProfileReader
         return buffer;
     }
 
-    private static double ExifLightSourceToKelvin(uint lightSource) => lightSource switch
-    {
-        0 => 5000.0,
-        1 => 5500.0,
-        2 => 4000.0,
-        3 => 2850.0,
-        10 => 5500.0,
-        17 => 2856.0,
-        18 => 5503.0,
-        19 => 6774.0,
-        20 => 5503.0,
-        21 => 6504.0,
-        22 => 7504.0,
-        23 => 5003.0,
-        24 => 3200.0,
-        255 => 5000.0,
-        _ => 5000.0,
-    };
 }

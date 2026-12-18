@@ -64,7 +64,7 @@ public class DcpProfileReaderTests
 
             Assert.Equal("Test Camera Profile", profile.Name);
             Assert.Single(profile.Illuminants);
-            Assert.Equal(6504.0, profile.Illuminants[0].Kelvin, 0); // EXIF D65 (light source 21)
+            Assert.Equal(6500.0, profile.Illuminants[0].Kelvin, 0); // EXIF D65 (light source 21): native 6500 K
 
             var m = profile.Illuminants[0].ColorMatrix!;
             Assert.Equal(0.5, m[0, 0], 4);

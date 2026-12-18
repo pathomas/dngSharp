@@ -42,21 +42,21 @@ public class DngRendererTests
     public void RenderRgb8_gradient64_pinned_pixels()
     {
         var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
-        Assert.Equal("c549e44fb2cdb0b0ea6b9acf88c0023861272b4cc1064ffaf811ad578f6d087e", Sha256Hex(Render(dng)));
+        Assert.Equal("9b96956da2bd8b0712552e4a4dee6e908e91d68ff09ec474d053a04b6cd9f61e", Sha256Hex(Render(dng)));
     }
 
     [Fact]
     public void RenderRgb8_circle96_pinned_pixels()
     {
         var dng = SyntheticDngBuilder.BuildCenteredCircleDng(96);
-        Assert.Equal("c9a939dad741dcc8eb14f8a085be515cb9014d32f059e453b76bad6875415603", Sha256Hex(Render(dng)));
+        Assert.Equal("6b2edbb81d0dc18d0a077ba2740a3d1646b3d9d87529bd3755c4c0be2a78d2fe", Sha256Hex(Render(dng)));
     }
 
     [Fact]
     public void RenderRgb8_big_endian_gradient_pinned_pixels()
     {
         var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(40, 24, bigEndian: true);
-        Assert.Equal("0db6b4f791290ba47695c0810f975547240109f97339896d8e5fc2ecf7ab809c", Sha256Hex(Render(dng)));
+        Assert.Equal("7781e128041f68058940cd9f1c6f7eb90ea4b57fff194966fa9e9dfd80ef57f0", Sha256Hex(Render(dng)));
     }
 
     [Fact]

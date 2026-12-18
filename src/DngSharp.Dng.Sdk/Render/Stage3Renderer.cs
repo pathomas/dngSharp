@@ -192,7 +192,7 @@ public static class Stage3Renderer
 
         var fi = CameraWhitePoint.FindXyzToCamera(profile, shared, white.Value);
         if (fi.ForwardMatrix is null)
-            return LegacyForwardMatrix(profile, shared);
+            return CameraWhitePoint.CameraToPcsFromColorMatrix(fi.ColorMatrix, white.Value);
 
         // Camera white at the white point, normalised to max 1 and pinned to [0.001, 1] as native does.
         var cameraWhite = fi.ColorMatrix * white.Value.ToXyz();

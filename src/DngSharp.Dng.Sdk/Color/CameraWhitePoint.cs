@@ -12,8 +12,8 @@ namespace DngSharp.Dng.Sdk.Color;
 /// </summary>
 public static class CameraWhitePoint
 {
-    /// <summary>D50 PCS white as XYZ (native <c>PCStoXYZ</c>).</summary>
-    private static readonly DngVector PcsWhiteXyz = DngVector.Of(0.9642, 1.0, 0.8249);
+    /// <summary>D50 PCS white as XYZ (native <c>PCStoXYZ</c> = XYtoXYZ(D50)).</summary>
+    private static readonly DngVector PcsWhiteXyz = XyCoord.D50.ToXyz();
 
     private const int MaxNeutralPasses = 30;
     private const double NeutralConvergence = 1.0e-7;
@@ -44,18 +44,22 @@ public static class CameraWhitePoint
     /// </summary>
     public static Interpolated FindXyzToCamera(DngCameraProfile profile, DngShared shared, XyCoord white)
     {
-        var illuminants = profile.Illuminants.OrderBy(i => i.Kelvin).ToList();
+        // Native uses only illuminants that carry a ColorMatrix; a second one without it means the
+        // single-illuminant model.
+        var illuminants = profile.Illuminants.Where(i => i.ColorMatrix is not null).OrderBy(i => i.Kelvin).ToList();
         if (illuminants.Count == 0)
             throw new ArgumentException("CameraWhitePoint: profile has no calibration illuminants.", nameof(profile));
 
         var ab = AnalogBalanceMatrix(shared);
+        // Native applies CameraCalibration only when the file's signature matches the profile's.
+        bool calibrationApplies = shared.CameraCalibrationSignature == profile.CalibrationSignature;
         var colorMatrices = new DngMatrix[illuminants.Count];
         var forwardMatrices = new DngMatrix?[illuminants.Count];
         var calibrations = new DngMatrix[illuminants.Count];
         for (int i = 0; i < illuminants.Count; i++)
         {
             var ill = illuminants[i];
-            var cc = ill.CameraCalibration ?? DngMatrix.Identity3x3();
+            var cc = calibrationApplies && ill.CameraCalibration is { } ccm ? ccm : DngMatrix.Identity3x3();
             calibrations[i] = cc;
             colorMatrices[i] = ill.ColorMatrix is { } cm ? ab * cc * cm : DngMatrix.Identity3x3();
             forwardMatrices[i] = ill.ForwardMatrix is { } fm ? NormalizeForward(fm) : null;
@@ -121,6 +125,43 @@ public static class CameraWhitePoint
         shared.AnalogBalance is { } ab && ab.Count >= 3
             ? DngMatrix.Diagonal3x3(ab[0], ab[1], ab[2])
             : DngMatrix.Identity3x3();
+
+    /// <summary>
+    /// Native <c>MapWhiteMatrix</c>: the linearised Bradford adaptation from <paramref name="from"/> to
+    /// <paramref name="to"/>, with per-channel scaling limited to [0.1, 10].
+    /// </summary>
+    public static DngMatrix MapWhiteMatrix(XyCoord from, XyCoord to)
+    {
+        var mb = DngMatrix.Matrix3x3(
+             0.8951,  0.2664, -0.1614,
+            -0.7502,  1.7135,  0.0367,
+             0.0389, -0.0685,  1.0296);
+        var w1 = mb * from.ToXyz();
+        var w2 = mb * to.ToXyz();
+
+        var a = new DngMatrix(3, 3);
+        for (int i = 0; i < 3; i++)
+        {
+            double s1 = System.Math.Max(w1[i], 0.0);
+            double s2 = System.Math.Max(w2[i], 0.0);
+            a[i, i] = System.Math.Clamp(s1 > 0.0 ? s2 / s1 : 10.0, 0.1, 10.0);
+        }
+        return DngMatrix.Invert(mb) * a * mb;
+    }
+
+    /// <summary>
+    /// Native camera-to-PCS when the profile has no forward matrix:
+    /// <c>pcsToCamera = colorMatrix × MapWhiteMatrix(D50 → white)</c>, scaled so the PCS white reaches
+    /// camera saturation first, then inverted.
+    /// </summary>
+    public static DngMatrix CameraToPcsFromColorMatrix(DngMatrix colorMatrix, XyCoord white)
+    {
+        var pcsToCamera = colorMatrix * MapWhiteMatrix(XyCoord.D50, white);
+        double scale = (pcsToCamera * PcsWhiteXyz).MaxEntry();
+        if (scale == 0.0)
+            throw new InvalidOperationException("CameraWhitePoint: degenerate colour matrix.");
+        return DngMatrix.Invert((1.0 / scale) * pcsToCamera);
+    }
 
     /// <summary>Native dual-illuminant weight: 1 at or below T1, 0 at or above T2, linear in 1/T between.</summary>
     private static double DualWeight(double temp, double t1, double t2)

@@ -1,5 +1,6 @@
 using DngSharp.Dng.Sdk.Codecs;
 using DngSharp.Dng.Sdk.Container;
+using DngSharp.Dng.Sdk.Color;
 using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.IO;
 using DngSharp.Dng.Sdk.Math;
@@ -96,7 +97,12 @@ public class DngCopierTests
         var profile = new DngCameraProfile();
         profile.Illuminants.Add(new CalibrationIlluminant
         {
-            Kelvin = 6504,
+            // D65 as native reads it back from its EXIF code (21): 6500 K. A 6504 K profile would be
+            // written as code 21 and read as 6500 K, so the two renders would use different temperatures.
+            Kelvin = 6500,
+            // The reader gives D65 its standard chromaticity; an in-memory profile must too, or the
+            // renderer falls back to the Planckian point and the two paths differ.
+            WhitePoint = XyCoord.D65,
             ColorMatrix = DngMatrix.Matrix3x3(0.5, 0, 0, 0, 1, 0, 0, 0, 1),
         });
 
