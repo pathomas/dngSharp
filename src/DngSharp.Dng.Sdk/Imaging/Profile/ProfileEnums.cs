@@ -36,3 +36,14 @@ public enum DefaultBlackRender : uint
     Auto = 0,
     None = 1,
 }
+
+/// <summary>
+/// Value-axis encoding of ProfileHueSatMap and ProfileLookTable tables (DNG 1.6,
+/// tags 0xC7A3 and 0xC7A4). <see cref="Srgb"/> means the V axis is stored
+/// sRGB-encoded (native encoding_sRGB).
+/// </summary>
+public enum ProfileTableEncoding : uint
+{
+    Linear = 0,
+    Srgb = 1,
+}

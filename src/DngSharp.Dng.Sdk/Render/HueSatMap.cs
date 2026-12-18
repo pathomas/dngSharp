@@ -1,3 +1,4 @@
+using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Math;
 
 namespace DngSharp.Dng.Sdk.Render;
@@ -22,6 +23,8 @@ public sealed class HueSatMap
     public int HueDivisions { get; }
     public int SatDivisions { get; }
     public int ValDivisions { get; }
+    /// <summary>Value-axis encoding (native encoding_sRGB applies to V when ValDivisions > 1).</summary>
+    public ProfileTableEncoding ValueEncoding { get; init; } = ProfileTableEncoding.Linear;
 
     private readonly HsbModify[] _deltas;
 
@@ -109,7 +112,13 @@ public sealed class HueSatMap
                 (float)(w1 * a.ValScale + w2 * b.ValScale));
         }
 
-        return new HueSatMap(map1.HueDivisions, map1.SatDivisions, map1.ValDivisions, blended);
+        if (map1.ValueEncoding != map2.ValueEncoding)
+            throw new ArgumentException("Cannot interpolate HueSatMaps with different value encodings.");
+
+        return new HueSatMap(map1.HueDivisions, map1.SatDivisions, map1.ValDivisions, blended)
+        {
+            ValueEncoding = map1.ValueEncoding,
+        };
     }
 
     /// <summary>
@@ -137,6 +146,7 @@ public sealed class HueSatMap
         int maxSatIndex0 = SatDivisions - 2;
 
         double hueShift, satScale, valScale;
+        double vEncoded = v; // value used for indexing and the final decode (sRGB-encoded when ValueEncoding is Srgb)
 
         if (ValDivisions < 2)
         {
@@ -186,7 +196,9 @@ public sealed class HueSatMap
 
             double hScaled = h * hScale;
             double sScaled = s * sScale;
-            double vScaled = v * vScale;
+            if (ValueEncoding == ProfileTableEncoding.Srgb)
+                vEncoded = SrgbEncode(System.Math.Clamp(v, 0.0, 1.0));
+            double vScaled = vEncoded * vScale;
 
             int hIndex0 = System.Math.Clamp((int)hScaled, 0, maxHueIndex0);
             int sIndex0 = System.Math.Clamp((int)sScaled, 0, System.Math.Max(0, maxSatIndex0));
@@ -242,10 +254,20 @@ public sealed class HueSatMap
         hueShift *= 6.0 / 360.0; // degrees → internal 0-6 hue range
         h += hueShift;
         s = System.Math.Min(s * satScale, 1.0);
-        v = System.Math.Max(v * valScale, 0.0); // lower-bound only; see remarks re: HDR headroom
+        if (ValueEncoding == ProfileTableEncoding.Srgb && ValDivisions > 1)
+            v = SrgbDecode(System.Math.Clamp(vEncoded * valScale, 0.0, 1.0));
+        else
+            v = System.Math.Max(v * valScale, 0.0); // lower-bound only; see remarks re: HDR headroom
 
         HsvToRgb(h, s, v, out r, out g, out b);
     }
+
+    /// <summary>sRGB transfer (linear to encoded), as native dng_function_GammaEncode_sRGB.</summary>
+    private static double SrgbEncode(double linear) => Stage3Renderer.SrgbGamma(linear);
+
+    /// <summary>Inverse sRGB transfer (encoded to linear).</summary>
+    private static double SrgbDecode(double encoded) =>
+        encoded <= 0.04045 ? encoded / 12.92 : System.Math.Pow((encoded + 0.055) / 1.055, 2.4);
 
     /// <summary>Mirrors <c>DNG_RGBtoHSV</c> (hue range 0-6; sat/value 0-1).</summary>
     private static void RgbToHsv(double r, double g, double b, out double h, out double s, out double v)

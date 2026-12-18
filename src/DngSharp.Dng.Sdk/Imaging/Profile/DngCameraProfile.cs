@@ -46,6 +46,12 @@ public sealed class DngCameraProfile
     /// <summary>DefaultBlackRender (tag 0xC7A6). <see cref="DngSharp.Dng.Sdk.Imaging.Profile.DefaultBlackRender.None"/> turns off the default shadow ramp.</summary>
     public DefaultBlackRender DefaultBlackRender { get; set; } = DefaultBlackRender.Auto;
 
+    /// <summary>Value-axis encoding of the HueSatMap tables (ProfileHueSatMapEncoding, tag 0xC7A3).</summary>
+    public ProfileTableEncoding HueSatMapEncoding { get; set; } = ProfileTableEncoding.Linear;
+
+    /// <summary>Value-axis encoding of the LookTable (ProfileLookTableEncoding, tag 0xC7A4).</summary>
+    public ProfileTableEncoding LookTableEncoding { get; set; } = ProfileTableEncoding.Linear;
+
     /// <summary>
     /// For <see cref="ProfileDynamicRange.HighDynamicRange"/> profiles, this
     /// is the hint that drives the HDR encode/decode <c>f(x) = x(256+x) / (256(1+x))</c>

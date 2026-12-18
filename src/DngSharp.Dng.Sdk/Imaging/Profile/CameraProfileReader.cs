@@ -65,6 +65,10 @@ public static class CameraProfileReader
             profile.BaselineExposureOffset = ReadScalarSRationalDouble(stream, bexOffset, bigEndian);
         if (ifd.Find(DngTagCode.DefaultBlackRender) is { } dbr)
             profile.DefaultBlackRender = dbr.GetScalarUInt(bigEndian) == 1 ? DefaultBlackRender.None : DefaultBlackRender.Auto;
+        if (ifd.Find(DngTagCode.ProfileHueSatMapEncoding) is { } hsmEnc)
+            profile.HueSatMapEncoding = (ProfileTableEncoding)hsmEnc.GetScalarUInt(bigEndian);
+        if (ifd.Find(DngTagCode.ProfileLookTableEncoding) is { } ltEnc)
+            profile.LookTableEncoding = (ProfileTableEncoding)ltEnc.GetScalarUInt(bigEndian);
 
         // ProfileHueSatMapDims applies to all Data1/2/3 tables in the profile.
         (int Hue, int Sat, int Val)? hsmDims = ifd.Find(DngTagCode.ProfileHueSatMapDims) is { } dimsEntry
@@ -74,14 +78,14 @@ public static class CameraProfileReader
         if (ReadCalibration(stream, ifd, bigEndian, 1) is { } illum1)
         {
             if (hsmDims is { } d1 && ifd.Find(DngTagCode.ProfileHueSatMapData1) is { } hsm1Entry)
-                illum1.HueSatMap = ReadHueSatMap(stream, hsm1Entry, bigEndian, d1);
+                illum1.HueSatMap = ReadHueSatMap(stream, hsm1Entry, bigEndian, d1, profile.HueSatMapEncoding);
             profile.Illuminants.Add(illum1);
         }
 
         if (ReadCalibration(stream, ifd, bigEndian, 2) is { } illum2)
         {
             if (hsmDims is { } d2 && ifd.Find(DngTagCode.ProfileHueSatMapData2) is { } hsm2Entry)
-                illum2.HueSatMap = ReadHueSatMap(stream, hsm2Entry, bigEndian, d2);
+                illum2.HueSatMap = ReadHueSatMap(stream, hsm2Entry, bigEndian, d2, profile.HueSatMapEncoding);
             profile.Illuminants.Add(illum2);
         }
 
@@ -299,7 +303,8 @@ public static class CameraProfileReader
         DngStream stream,
         TiffIfdEntry entry,
         bool bigEndian,
-        (int Hue, int Sat, int Val) dims)
+        (int Hue, int Sat, int Val) dims,
+        ProfileTableEncoding encoding)
     {
         var doubles = ReadFloatDoubles(stream, entry, bigEndian);
         if (doubles.Length == 0) return null;
@@ -310,7 +315,7 @@ public static class CameraProfileReader
 
         try
         {
-            return new HueSatMap(dims.Hue, dims.Sat, dims.Val, floats);
+            return new HueSatMap(dims.Hue, dims.Sat, dims.Val, floats) { ValueEncoding = encoding };
         }
         catch (ArgumentException)
         {
