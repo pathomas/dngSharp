@@ -100,3 +100,10 @@ Stage 3 rendered with and without OpcodeList3, compared to native stage 3 in the
 - Mean green difference: 0.000027 with, 0.000028 without.
 
 Remaining candidates: the green interpolation in the demosaic, or the stage-2 linearization with per-channel black levels (BlackLevelRepeatDim 2x2). Next step: check the stage-2 values at the failing green sites against native.
+
+### Sample 03: stage 2 and the warp checked
+
+- **Stage 2 (linearized mosaic) matches native exactly**: 0 of 61.2M samples differ by more than one 16-bit code (the largest difference is 0.5 code, which is rounding). Linearization, black levels and CFA layout are right.
+- **The warp does not touch green.** Native's WarpRectilinear has identity coefficients for plane 1 (green) and distortion only on red and blue. So native's green is the pure demosaic output.
+- **Our demosaic green is a plain bilinear average** (the four orthogonal greens for a red or blue site). At the worst site, (4806, 699), that gives 0.0680 from native's raw neighbourhood; native's green is 0.0895, and our green is the raw centre sample (0.1345). Neither matches, so native's green kernel is not a plain 4-neighbour average at these sites.
+- **Next step**: port native's dng_bilinear_kernel weights (dng_mosaic_info.cpp: LinearWeight1 and the pattern tables) and compare the green weights for this site's phase.
