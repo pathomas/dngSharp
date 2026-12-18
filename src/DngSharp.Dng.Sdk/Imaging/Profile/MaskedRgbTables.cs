@@ -53,7 +53,7 @@ public enum RgbTableComposite : uint
 /// </summary>
 public sealed class RgbTable
 {
-    internal RgbTable(string semanticName, int divisions, RgbTablePixelType pixelType,
+    public RgbTable(string semanticName, int divisions, RgbTablePixelType pixelType,
         RgbTableGamma gamma, RgbTablePrimaries primaries, RgbTableGamut gamut,
         ushort[] samples, byte[] rawSamples)
     {
