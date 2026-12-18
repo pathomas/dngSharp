@@ -290,6 +290,7 @@ public static class Stage3Renderer
     /// (non-SIMD) path when present.</param>
     /// <param name="ramp">Optional exposure ramp (native <c>dng_function_exposure_ramp</c>). When set it replaces the plain <paramref name="baselineExposure"/> scale.</param>
     /// <param name="exposureTone">Optional negative-exposure darkening applied before <paramref name="toneCurve"/> (native <c>dng_function_exposure_tone</c>).</param>
+    /// <param name="lookTable">Optional look table (ProfileLookTable), applied only on the native SDR path, after exposure and before the tone curve.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
     public static SimpleImage Render(
@@ -302,7 +303,8 @@ public static class Stage3Renderer
         HueSatMap? hueSatMap = null,
         ExposureRamp? ramp = null,
         ExposureTone? exposureTone = null,
-        bool nativeSdrTone = false)
+        bool nativeSdrTone = false,
+        HueSatMap? lookTable = null)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -346,7 +348,7 @@ public static class Stage3Renderer
             var proPhotoToOutput = ProPhotoToOutputSpace(colorSpace);
             var task = new HueSatMapRenderTask(stage3, output, cameraToProPhoto, proPhotoToOutput,
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
-                                                nativeSdrTone, host?.MaxTileEdgePixels ?? 256);
+                                                nativeSdrTone, lookTable, host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
@@ -645,6 +647,7 @@ public static class Stage3Renderer
         Func<double, double>? exposureFunc,
         Func<double, double>? toneCurve,
         bool toneInProPhoto,
+        HueSatMap? lookTable,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
@@ -748,6 +751,9 @@ public static class Stage3Renderer
                     pg *= exposureScale;
                     pb *= exposureScale;
                 }
+
+                // Look table after exposure and before the tone curve (dng_render.cpp).
+                lookTable?.Apply(ref pr, ref pg, ref pb);
 
                 if (toneCurve is not null)
                     Stage3Renderer.RgbTone(ref pr, ref pg, ref pb, toneCurve);

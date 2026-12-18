@@ -252,7 +252,8 @@ public static class DngRenderer
             hueSatMap: hueSatMap,
             ramp: ramp,
             exposureTone: exposureTone,
-            nativeSdrTone: true);
+            nativeSdrTone: true,
+            lookTable: profile?.LookTable);
     }
 
     /// <summary>

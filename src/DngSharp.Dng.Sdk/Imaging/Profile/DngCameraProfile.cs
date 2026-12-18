@@ -53,6 +53,12 @@ public sealed class DngCameraProfile
     public ProfileTableEncoding LookTableEncoding { get; set; } = ProfileTableEncoding.Linear;
 
     /// <summary>
+    /// Look table (ProfileLookTableDims 0xC725 and ProfileLookTableData 0xC726), applied
+    /// after exposure and before the tone curve on the SDR path. Null when absent.
+    /// </summary>
+    public HueSatMap? LookTable { get; set; }
+
+    /// <summary>
     /// For <see cref="ProfileDynamicRange.HighDynamicRange"/> profiles, this
     /// is the hint that drives the HDR encode/decode <c>f(x) = x(256+x) / (256(1+x))</c>
     /// around table lookups (spec ch. 6).
