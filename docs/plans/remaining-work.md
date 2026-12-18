@@ -81,3 +81,12 @@ Corrections and results from the native trace:
 - **Sample 02 was not out-of-gamut.** Its top-band error came from the shadow-ramp black point. The file sets ShadowScale 0.1; we hard-coded 1.0, which crushed the shadows ten times too hard. Fixed in `13ee5c1`. Sample 02 now passes its golden thresholds.
 - **Native's camera clip and ProPhoto pin** (RefBaselineABCtoRGB: clip each camera channel to the camera white, convert, pin ProPhoto to [0, 1]) were missing on both CPU and GPU. Added in `13ee5c1`. Measured effect: the synthetic gradient improves (mean |diff| 0.026 -> 0.021); sample 02 barely moves.
 - **Sample 03 (Bayer)** is the remaining golden failure (p99 3.005 vs 3.0). Its worst pixels are dark (stage-3 values 0.01 to 0.13) with large hue differences (for example, native green 135 where we have 66). The golden for the stage-3 image is not present, so `GoldenBayerDiffTests` skips silently. A native stage-3 reference is being generated to check whether the demosaic differs.
+
+### Sample 03 (Bayer): diagnosis so far
+
+- **The Bayer stage-3 test is not a skip.** `GoldenBayerDiffTests` runs with the native `stage3.tif` (generated with `dng_validate -3`, 9600 x 6376, ActiveArea frame) and passes. The render output is the DefaultCrop (9504 x 6336 at origin 32, 20), so the render pixels and the stage-3 pixels differ by that offset. The earlier note that it skipped silently was wrong.
+- **Alignment is correct**: a zero offset gives the best match (mean dE 0.59 in a test patch; any shift is worse).
+- **The error is in green, in stage 3.** At aligned coordinates, red and blue agree to within 0.0005; green differs by up to a factor of two (native 0.0795, ours 0.0368; opposite signs at other pixels).
+- **Sparse and localised**: about 0.05% of green samples differ by more than 0.01 (27,890 of 60M). They are not at tile edges and not in the image edge rows or columns, and they cluster in certain row and column bands.
+- **Not yet isolated.** Candidates: the WarpRectilinear opcode (OpcodeList3, 184 opcodes, applied after demosaic and resampling each pixel), or a value-dependent step in the green demosaic. Native's bilinear kernel is a fixed kernel with no edge decisions, so the demosaic formula alone should not produce sparse outliers; the warp is the more likely cause.
+- **Next**: compare our stage-3 image with and without OpcodeList3 at the 27,890 failing green samples, then check the warp's green sampling against native.
