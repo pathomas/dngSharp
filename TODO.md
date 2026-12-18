@@ -44,6 +44,71 @@ its default curve unconditionally for any scene-referred DNG regardless of
 
 ---
 
+### Color-profile fidelity gaps (found 2026-12-18 while scoping the profile-compare tool)
+
+Ordered by how much each one blocks color-profile tuning. Items marked **[tool]** are
+prerequisites of `docs/plans/2026-12-18-color-profile-combined.md`.
+
+**Pipeline plumbing**
+- `render-pipeline-library` **[tool]** — The full DNG → RGB chain exists only as the private
+  `RenderAndSave` in `src/DngSharp.Dng.Validate/Program.cs` (~lines 419-628): read Stage 1,
+  opcode lists 1-3, linearize, demosaic, crop, mask crop, color transform, tone-map, gamma.
+  Extract it into a public SDK API (e.g. `DngSharp.Dng.Sdk.Render.DngRenderer`) split into
+  two halves: `Prepare(stream)` → cropped Stage 3 + profile + shared metadata (slow, done
+  once), and `Render(prepared, profileOverride, options)` → linear RGB / RGB8 (fast, repeatable).
+  `Program.cs` then calls the library. No behaviour change; existing tests must stay green.
+- `render-16bit-output` — Final render can only be written as 8-bit (`-tif`, `-jpeg`,
+  `-webp`). Add 16-bit TIFF output (mirrors `dng_validate -16`) so comparisons against a
+  reference aren't limited by 8-bit quantization. PNG output is also missing.
+- `cpu-gpu-shared-render-interface` — `Stage3Renderer` (CPU) and `GpuRenderPipeline` (ILGPU)
+  take the same inputs but share no interface. Add one so callers can swap back-ends and
+  so a CPU-vs-GPU render diff is a one-liner.
+
+**Profile features not applied at render time**
+- `acr3-default-tone-curve` **[tool]** — see the section above. Until this lands, shadows
+  differ from native on every DNG without a `ProfileToneCurve`, which swamps any
+  profile-induced difference.
+- `profile-look-table` — `ProfileLookTableDims/Data/Encoding` have tag codes
+  (`DngTagCode.cs:287-297`) but are never read or applied (`Stage3Renderer.cs:52`). Most
+  Adobe-authored profiles carry their "look" here, so renders of such profiles are wrong.
+  Port from `dng_render.cpp` (`fLookTable`, applied after exposure, before the tone curve).
+- `profile-huesat-map-encoding` — `ProfileHueSatMapEncoding` / `ProfileLookTableEncoding`
+  (linear vs sRGB-encoded value axis) are not read; maps are always treated as linear.
+- `profile-baseline-exposure-offset` — `BaselineExposureOffset` (0xC7A5) is not read; only
+  `BaselineExposure` is applied.
+- `profile-default-black-render` — `DefaultBlackRender` (0xC7A6) is not read; ties into
+  the shadow ramp in `acr3-default-tone-curve` (`fShadows` is zeroed when it is `None`).
+- `profile-hdr-table-brackets` — the HDR encode/decode brackets around table lookups are
+  omitted (`Stage3Renderer.cs:53`); overlaps `test-hdr-profile-dynamic-range` below.
+- `profile-rgb-tables` — `RGBTables` (0xCD3F, DNG 1.6+) not read or applied.
+- `profile-gain-table-map` — `ProfileGainTableMap` / `ProfileGainTableMap2` have enums
+  (`ProfileEnums.cs`) but no render-time application.
+
+**Profile input / output**
+- `dcp-profile-reader` **[tool]** — Profiles are read only from the DNG's IFD 0
+  (`CameraProfileReader.Read`). Add a reader for standalone `.dcp` files (a TIFF-like
+  container with magic `IIRC`/`MMCR` holding the same profile tags) so an external profile
+  can be applied to any DNG.
+- `dcp-profile-writer` **[tool]** — Write a `DngCameraProfile` out as a `.dcp`, so a tuned
+  profile can be used in other software.
+- `dng-embed-modified-profile` **[tool]** — Confirm the `-dng` round-trip writer emits every
+  profile tag from an in-memory, edited `DngCameraProfile` (not a byte copy of the source
+  tags). Needed to hand an edited profile to native `dng_validate` for a reference render.
+
+**Reference comparison**
+- `golden-artifacts-missing` — `tests/golden/README.md` says goldens are committed, but the
+  directory only holds `README.md`, `SKIP.md` and `capture.ps1`. Either re-capture and
+  commit (or LFS) them, or correct the README and document where they live.
+- `golden-rendered-diff` — `capture.ps1` produces `rendered.tif` from native, but no test
+  reads it; the final render is never compared with the reference. Add a tolerance-based
+  diff (mean / max / 99th-percentile ΔE) per sample, skipping samples that need
+  unimplemented features.
+- `color-diff-metrics` **[tool]** — No ΔE code exists. Add sRGB → Lab conversion and
+  ΔE2000 in the SDK test-support layer; shared by `golden-rendered-diff`,
+  `test-color-checker-chart` and the compare tool.
+
+---
+
 ### Synthetic test-image fixtures (visual-artifact regression suite)
 
 Follow-ons to the gradient (`GradientDngTests`) and circle (`CircleDngTests`) fixtures
