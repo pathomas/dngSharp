@@ -133,10 +133,11 @@ public sealed class HueSatMap
     {
         // Native pins RGB >= 0 before RGBtoHSV (DNG_PinnedNonnegativeRGBtoHSV);
         // upper bound is intentionally NOT clamped here to preserve HDR highlights.
-        // NaN is treated as 0 so it cannot poison the HSV step.
-        double rr = double.IsNaN(r) ? 0.0 : System.Math.Max(r, 0.0);
-        double gg = double.IsNaN(g) ? 0.0 : System.Math.Max(g, 0.0);
-        double bb = double.IsNaN(b) ? 0.0 : System.Math.Max(b, 0.0);
+        // Inputs are made finite before HSV: NaN becomes 0 and +Infinity is capped, so
+        // neither can turn the saturation into NaN.
+        double rr = Sane(r);
+        double gg = Sane(g);
+        double bb = Sane(b);
 
         // Overrange (HDR) profiles encode RGB before HSV when there is a value axis, and decode after
         // (native RefBaselineHueSatMap). The encoded domain is [0, 1).
@@ -265,7 +266,9 @@ public sealed class HueSatMap
         hueShift *= 6.0 / 360.0; // degrees → internal 0-6 hue range
         h += hueShift;
         s = System.Math.Min(s * satScale, 1.0);
-        if (ValueEncoding == ProfileTableEncoding.Srgb && ValDivisions > 1)
+        // Native decodes sRGB-encoded V even on the 2.5D path (dng_reference.cpp: the decode
+        // table applies to vEncoded, which equals v when no value axis is encoded).
+        if (ValueEncoding == ProfileTableEncoding.Srgb)
             v = SrgbDecode(System.Math.Clamp(vEncoded * valScale, 0.0, 1.0));
         else
             v = System.Math.Max(v * valScale, 0.0); // lower-bound only; see remarks re: HDR headroom
@@ -279,6 +282,8 @@ public sealed class HueSatMap
             b = HdrEncoding.Decode(b);
         }
     }
+
+    private static double Sane(double x) => double.IsNaN(x) ? 0.0 : System.Math.Min(System.Math.Max(x, 0.0), 1e30);
 
     /// <summary>sRGB transfer (linear to encoded), as native dng_function_GammaEncode_sRGB.</summary>
     private static double SrgbEncode(double linear) => Stage3Renderer.SrgbGamma(linear);

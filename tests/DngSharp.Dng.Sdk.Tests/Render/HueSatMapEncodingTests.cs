@@ -49,15 +49,15 @@ public class HueSatMapEncodingTests
     }
 
     [Fact]
-    public void Single_value_division_ignores_the_encoding()
+    public void Single_value_division_decodes_sRGB_like_native()
     {
-        var linear = Map(1, [1.3f], ProfileTableEncoding.Linear);
+        // Native decodes the sRGB value axis even without a value division (2.5D path):
+        // out = sRGBdecode(clamp(v * valScale)).
         var srgb = Map(1, [1.3f], ProfileTableEncoding.Srgb);
-        var a = Apply(linear, 0.4, 0.2, 0.1);
-        var b = Apply(srgb, 0.4, 0.2, 0.1);
-        Assert.Equal(a.R, b.R, 12);
-        Assert.Equal(a.G, b.G, 12);
-        Assert.Equal(a.B, b.B, 12);
+        var (r, _, _) = Apply(srgb, 0.4, 0.4, 0.4);
+        double e = System.Math.Clamp(0.4 * 1.3, 0.0, 1.0);
+        double expected = e <= 0.04045 ? e / 12.92 : System.Math.Pow((e + 0.055) / 1.055, 2.4);
+        Assert.Equal(expected, r, 4);
     }
 
     [Fact]

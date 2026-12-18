@@ -283,55 +283,107 @@ public static class CameraProfileReader
         return values;
     }
 
-    // Native dng_look_table limits (dng_big_table.h): total samples 36*32*16, hue <= 360, sat <= 256, val <= 256.
-    private const long LookTableMaxTotalSamples = 36 * 32 * 16;
-    private const int LookTableMaxHue = 360;
-    private const int LookTableMaxSat = 256;
-    private const int LookTableMaxVal = 256;
+    // Sanity cap on samples read from a profile table. Native has no limit for these
+    // tags; this only bounds memory use on malformed files.
+    private const long TableMaxSamples = 1L << 22;
 
     /// <summary>
-    /// Reads the look table. Unlike the HueSatMap tables, a malformed look table is an
-    /// error (native rejects it), so this throws rather than returning null.
+    /// Builds a hue/sat or look table from its dims and data. As native does, a table that
+    /// does not match its dims is skipped (null), not an error. The data count is checked
+    /// before anything is read. Full tables (hue*sat*val*3 values) and tables with sat 0
+    /// omitted (hue*(sat-1)*val*3 values) are accepted; omitted sat-0 entries are identity.
+    /// Non-finite entries are replaced by identity.
     /// </summary>
+    private static HueSatMap? ReadTable(
+        DngStream stream,
+        TiffIfdEntry dataEntry,
+        bool bigEndian,
+        (int Hue, int Sat, int Val) dims,
+        ProfileTableEncoding encoding)
+    {
+        if (dataEntry.Type != TiffDataType.Float) return null;
+
+        var (h, s, v) = dims;
+        long samples = (long)h * s * v;
+        if (samples > TableMaxSamples) return null;
+
+        long full = samples * 3;
+        long omitted = (long)h * (s - 1) * v * 3;
+        long count = (long)dataEntry.Count;
+        bool omitSat0 = s > 1 && count == omitted && count != full;
+        if (count != full && !omitSat0) return null;
+
+        var doubles = ReadFloatDoubles(stream, dataEntry, bigEndian);
+        if (doubles.Length != count) return null;
+
+        var floats = new float[full];
+        if (!omitSat0)
+        {
+            for (int i = 0; i < floats.Length; i++)
+                floats[i] = Known((float)doubles[i], i % 3);
+        }
+        else
+        {
+            int src = 0;
+            for (int vi = 0; vi < v; vi++)
+                for (int hi = 0; hi < h; hi++)
+                    for (int si = 0; si < s; si++)
+                    {
+                        int dst = ((vi * h + hi) * s + si) * 3;
+                        if (si == 0)
+                        {
+                            floats[dst] = 0f;
+                            floats[dst + 1] = 1f;
+                            floats[dst + 2] = 1f;
+                            continue;
+                        }
+                        for (int c = 0; c < 3; c++)
+                            floats[dst + c] = Known((float)doubles[src + c], c);
+                        src += 3;
+                    }
+        }
+
+        return new HueSatMap(h, s, v, floats) { ValueEncoding = encoding };
+
+        // Identity for a non-finite entry: hue shift 0, sat scale 1, val scale 1.
+        static float Known(float x, int component) =>
+            float.IsFinite(x) ? x : (component == 0 ? 0f : 1f);
+    }
+
     private static HueSatMap? ReadLookTable(DngStream stream, TiffIfd ifd, bool bigEndian, ProfileTableEncoding encoding)
     {
         if (ifd.Find(DngTagCode.ProfileLookTableDims) is not { } dimsEntry
             || ifd.Find(DngTagCode.ProfileLookTableData) is not { } dataEntry)
             return null;
 
-        if (ReadHueSatMapDims(stream, dimsEntry, bigEndian) is not { } dims)
-            throw new DngException(DngError.Unknown, "ProfileLookTableDims is malformed.");
-
-        if (dims.Hue > LookTableMaxHue || dims.Sat > LookTableMaxSat || dims.Val > LookTableMaxVal
-            || (long)dims.Hue * dims.Sat * dims.Val > LookTableMaxTotalSamples)
-            throw new DngException(DngError.Unknown, $"ProfileLookTable dimensions {dims.Hue}x{dims.Sat}x{dims.Val} exceed the native limits.");
-
-        var doubles = ReadFloatDoubles(stream, dataEntry, bigEndian);
-        long expected = (long)dims.Hue * dims.Sat * dims.Val * 3;
-        if (doubles.Length != expected)
-            throw new DngException(DngError.Unknown, $"ProfileLookTableData has {doubles.Length} values; expected {expected}.");
-
-        var floats = new float[doubles.Length];
-        for (int i = 0; i < doubles.Length; i++)
-            floats[i] = (float)doubles[i];
-
-        return new HueSatMap(dims.Hue, dims.Sat, dims.Val, floats) { ValueEncoding = encoding };
+        if (ReadHueSatMapDims(stream, dimsEntry, bigEndian) is not { } dims) return null;
+        return ReadTable(stream, dataEntry, bigEndian, dims, encoding);
     }
 
+    /// <summary>
+    /// ProfileHueSatMapDims / ProfileLookTableDims: 2 or 3 Longs (HueDivisions,
+    /// SatDivisions[, ValDivisions]). With 2 values there is one value division (native).
+    /// </summary>
     private static (int Hue, int Sat, int Val)? ReadHueSatMapDims(DngStream stream, TiffIfdEntry entry, bool bigEndian)
     {
-        // ProfileHueSatMapDims is 3 Longs: HueDivisions, SatDivisions, ValDivisions.
-        if (entry.Type != TiffDataType.Long) return null;
+        if (entry.Type != TiffDataType.Long || entry.Count is not (2 or 3)) return null;
 
-        var bytes = ReadAllBytes(stream, entry);
-        if (bytes.Length < 12) return null;
+        var bytes = ReadAllBytes(stream, entry).ToArray();
+        if ((ulong)bytes.Length < entry.Count * 4) return null;
 
-        var span = bytes.Span;
-        int hue = (int)(bigEndian ? BinaryPrimitives.ReadUInt32BigEndian(span[0..4]) : BinaryPrimitives.ReadUInt32LittleEndian(span[0..4]));
-        int sat = (int)(bigEndian ? BinaryPrimitives.ReadUInt32BigEndian(span[4..8]) : BinaryPrimitives.ReadUInt32LittleEndian(span[4..8]));
-        int val = (int)(bigEndian ? BinaryPrimitives.ReadUInt32BigEndian(span[8..12]) : BinaryPrimitives.ReadUInt32LittleEndian(span[8..12]));
+        int U(int i)
+        {
+            uint raw = bigEndian
+                ? BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(i * 4, 4))
+                : BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(i * 4, 4));
+            return raw > int.MaxValue ? -1 : (int)raw;
+        }
 
-        if (hue <= 0 || sat <= 0 || val < 0) return null;
+        int hue = U(0);
+        int sat = U(1);
+        int val = entry.Count == 3 ? U(2) : 1;
+
+        if (hue <= 0 || sat <= 0 || val <= 0) return null;
         return (hue, sat, val);
     }
 
@@ -341,23 +393,7 @@ public static class CameraProfileReader
         bool bigEndian,
         (int Hue, int Sat, int Val) dims,
         ProfileTableEncoding encoding)
-    {
-        var doubles = ReadFloatDoubles(stream, entry, bigEndian);
-        if (doubles.Length == 0) return null;
-
-        var floats = new float[doubles.Length];
-        for (int i = 0; i < doubles.Length; i++)
-            floats[i] = (float)doubles[i];
-
-        try
-        {
-            return new HueSatMap(dims.Hue, dims.Sat, dims.Val, floats) { ValueEncoding = encoding };
-        }
-        catch (ArgumentException)
-        {
-            return null; // Malformed/truncated table — ignore rather than fail the whole parse.
-        }
-    }
+        => ReadTable(stream, entry, bigEndian, dims, encoding);
 
     private static double ReadScalarSRationalDouble(DngStream stream, TiffIfdEntry entry, bool bigEndian)
     {

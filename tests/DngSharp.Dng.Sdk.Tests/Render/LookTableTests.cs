@@ -113,7 +113,7 @@ public class LookTableTests
         return new TiffEntryToWrite { Tag = DngTagCode.ProfileLookTableData, Type = TiffDataType.Float, Count = (uint)count, Payload = bytes };
     }
 
-    private static void Prepare(Action<TiffIfdToWrite> add)
+    private static PreparedNegative Prepare(Action<TiffIfdToWrite> add)
     {
         var pixels = new ushort[16 * 16 * 3];
         Array.Fill(pixels, (ushort)30000);
@@ -123,20 +123,66 @@ public class LookTableTests
         var container = DngContainer.Parse(stream);
         var registry = new CodecRegistry();
         registry.Register(new UncompressedDecoder());
-        DngRenderer.Prepare(stream, container, registry);
+        return DngRenderer.Prepare(stream, container, registry);
     }
 
+    // Native skips a malformed look table and renders without one; it does not fail the file.
+
     [Fact]
-    public void Reader_rejects_dims_data_mismatch()
+    public void Reader_skips_dims_data_mismatch()
     {
         // 2x2x1 needs 12 floats; supply 5.
-        Assert.Throws<DngException>(() => Prepare(ifd => { ifd.Entries.Add(Dims(2, 2, 1)); ifd.Entries.Add(Floats(5)); }));
+        var p = Prepare(ifd => { ifd.Entries.Add(Dims(2, 2, 1)); ifd.Entries.Add(Floats(5)); });
+        Assert.Null(p.Profile!.LookTable);
     }
 
     [Fact]
-    public void Reader_rejects_oversized_dims()
+    public void Reader_skips_oversized_dims_without_reading_data()
     {
-        // 100x100x100 exceeds the native total-sample limit (36*32*16).
-        Assert.Throws<DngException>(() => Prepare(ifd => { ifd.Entries.Add(Dims(100, 100, 100)); ifd.Entries.Add(Floats(1)); }));
+        var p = Prepare(ifd => { ifd.Entries.Add(Dims(100, 100, 100)); ifd.Entries.Add(Floats(1)); });
+        Assert.Null(p.Profile!.LookTable);
+    }
+
+    [Fact]
+    public void Reader_accepts_two_value_dims_as_one_value_division()
+    {
+        // 2 hue x 2 sat, one value division: 2*2*3 = 12 floats.
+        var bytes = new byte[8];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes, 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), 2);
+        var dims2 = new TiffEntryToWrite { Tag = DngTagCode.ProfileLookTableDims, Type = TiffDataType.Long, Count = 2, Payload = bytes };
+        var p = Prepare(ifd => { ifd.Entries.Add(dims2); ifd.Entries.Add(Floats(12)); });
+        Assert.NotNull(p.Profile!.LookTable);
+    }
+
+    [Fact]
+    public void Reader_accepts_saturation_zero_omitted()
+    {
+        // 2 hue x 3 sat x 1 val: the sat-0 row is omitted, so 2*2*1*3 = 12 floats.
+        var p = Prepare(ifd => { ifd.Entries.Add(Dims(2, 3, 1)); ifd.Entries.Add(Floats(12)); });
+        Assert.NotNull(p.Profile!.LookTable);
+    }
+
+    [Fact]
+    public void Non_finite_table_entries_become_identity()
+    {
+        var data = new float[2 * 2 * 1 * 3];
+        for (int i = 0; i < data.Length; i++) data[i] = float.NaN;
+        var bytes = new byte[data.Length * 4];
+        Buffer.BlockCopy(data, 0, bytes, 0, bytes.Length);
+        var entry = new TiffEntryToWrite { Tag = DngTagCode.ProfileLookTableData, Type = TiffDataType.Float, Count = (uint)data.Length, Payload = bytes };
+        var p = Prepare(ifd => { ifd.Entries.Add(Dims(2, 2, 1)); ifd.Entries.Add(entry); });
+        var (r, g, b) = (0.4, 0.2, 0.1);
+        p.Profile!.LookTable!.Apply(ref r, ref g, ref b);
+        Assert.Equal(0.4, r, 6);
+        Assert.Equal(0.2, g, 6);
+        Assert.Equal(0.1, b, 6);
+    }
+
+    [Fact]
+    public void Infinite_input_stays_finite()
+    {
+        var (r, g, b) = Out(Render(Pixel(double.PositiveInfinity, 0.2, 0.3), Table(0.5f)));
+        Assert.True(double.IsFinite(r) && double.IsFinite(g) && double.IsFinite(b));
     }
 }
