@@ -172,7 +172,9 @@ public sealed class MaskedRgbTables
             {
                 RgbTablePixelType.UInt8 => (ushort)(at2[0] * 257),
                 RgbTablePixelType.UInt16 => BinaryPrimitives.ReadUInt16LittleEndian(at2),
-                _ => ToU16(bigEndian ? BinaryPrimitives.ReadSingleBigEndian(at2) : BinaryPrimitives.ReadSingleLittleEndian(at2)),
+                // Native reads the sample block as raw host-order values (dng_big_table.cpp:4120-4128),
+                // so float samples are little-endian in every file. Header fields keep the file's order.
+                _ => ToU16(BinaryPrimitives.ReadSingleLittleEndian(at2)),
             };
         }
 

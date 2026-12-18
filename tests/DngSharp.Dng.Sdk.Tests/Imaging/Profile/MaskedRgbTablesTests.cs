@@ -38,6 +38,30 @@ public class MaskedRgbTablesTests
         return s;
     }
 
+    /// <summary>
+    /// Native dng_masked_rgb_table reads the sample block as raw host-order values (dng_big_table.cpp
+    /// 4120-4128), so float samples are little-endian whatever the file's byte order. Only the header
+    /// fields follow the file's order.
+    /// </summary>
+    [Fact]
+    public void Big_endian_file_reads_float_samples_little_endian()
+    {
+        var floats = new float[24];
+        for (int i = 0; i < floats.Length; i++) floats[i] = 0.5f + 0.4f * MathF.Sin(i);
+        var samples = new byte[floats.Length * 4];
+        for (int i = 0; i < floats.Length; i++) BinaryPrimitives.WriteSingleLittleEndian(samples.AsSpan(i * 4), floats[i]);
+
+        var t = Table("Sky", 2, pixelType: 2, gamma: 1, primaries: 0, gamut: 0, samples, be: true);
+        var tables = MaskedRgbTables.Parse(Tag(false, true, t), isDraft: false, bigEndian: true);
+
+        var table = Assert.Single(tables!.Tables);
+        for (int i = 0; i < floats.Length; i++)
+        {
+            ushort expected = (ushort)System.Math.Clamp(System.Math.Round(65535.0 * floats[i]), 0, 65535);
+            Assert.Equal(expected, table.Samples[i]);
+        }
+    }
+
     [Fact]
     public void Zero_tables_is_absent()
     {
