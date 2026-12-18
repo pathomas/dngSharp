@@ -288,6 +288,8 @@ public static class Stage3Renderer
     /// Applied in linear ProPhoto-RGB reference space, before exposure and
     /// tone curve — matching native pipeline ordering. Forces the scalar
     /// (non-SIMD) path when present.</param>
+    /// <param name="ramp">Optional exposure ramp (native <c>dng_function_exposure_ramp</c>). When set it replaces the plain <paramref name="baselineExposure"/> scale.</param>
+    /// <param name="exposureTone">Optional negative-exposure darkening applied before <paramref name="toneCurve"/> (native <c>dng_function_exposure_tone</c>).</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
     public static SimpleImage Render(
         DngImage stage3,
@@ -296,7 +298,9 @@ public static class Stage3Renderer
         Func<double, double>? toneCurve = null,
         DngHost? host = null,
         OutputColorSpace colorSpace = OutputColorSpace.Srgb,
-        HueSatMap? hueSatMap = null)
+        HueSatMap? hueSatMap = null,
+        ExposureRamp? ramp = null,
+        ExposureTone? exposureTone = null)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -304,7 +308,25 @@ public static class Stage3Renderer
         double exposureScale = System.Math.Pow(2.0, baselineExposure);
         var output = new SimpleImage(stage3.Bounds, 3, PixelType.Float32);
 
-        if (hueSatMap is null)
+        // Native-ordered pixel pipeline when any ProPhoto-stage operation is
+        // present: exposure ramp (replaces the plain scale), then the tone curve.
+        Func<double, double>? exposureFunc = null;
+        Func<double, double>? toneChain = toneCurve;
+        if (ramp is not null || exposureTone is not null)
+        {
+            exposureFunc = ramp is null ? null : ramp.Evaluate;
+            if (exposureTone is not null)
+            {
+                var inner = toneCurve;
+                toneChain = x =>
+                {
+                    double y = System.Math.Clamp(exposureTone.Evaluate(x), 0.0, 1.0);
+                    return inner is null ? y : inner(y);
+                };
+            }
+        }
+
+        if (hueSatMap is null && toneChain is null && exposureFunc is null)
         {
             var combined = CameraToOutputSpace(cameraToXyzD50, colorSpace);
             var task = new RenderTask(stage3, output, combined, exposureScale, toneCurve,
@@ -320,7 +342,7 @@ public static class Stage3Renderer
             var cameraToProPhoto = CameraToOutputSpace(cameraToXyzD50, OutputColorSpace.ProPhotoRgb);
             var proPhotoToOutput = ProPhotoToOutputSpace(colorSpace);
             var task = new HueSatMapRenderTask(stage3, output, cameraToProPhoto, proPhotoToOutput,
-                                                hueSatMap, exposureScale, toneCurve,
+                                                hueSatMap, exposureScale, exposureFunc, toneChain,
                                                 host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
@@ -584,8 +606,9 @@ public static class Stage3Renderer
         SimpleImage dst,
         DngMatrix cameraToProPhoto,
         DngMatrix proPhotoToOutput,
-        HueSatMap hueSatMap,
+        HueSatMap? hueSatMap,
         double exposureScale,
+        Func<double, double>? exposureFunc,
         Func<double, double>? toneCurve,
         int tileEdge) : IAreaTask
     {
@@ -672,22 +695,33 @@ public static class Stage3Renderer
             double pg = _a10 * cr + _a11 * cg + _a12 * cb;
             double pb = _a20 * cr + _a21 * cg + _a22 * cb;
 
-            hueSatMap.Apply(ref pr, ref pg, ref pb);
+            hueSatMap?.Apply(ref pr, ref pg, ref pb);
+
+            // Exposure and tone are applied in ProPhoto, before the output matrix,
+            // as native does (dng_render.cpp: HSV → exposure ramp → tone curve → final space).
+            if (exposureFunc is not null)
+            {
+                pr = exposureFunc(pr);
+                pg = exposureFunc(pg);
+                pb = exposureFunc(pb);
+            }
+            else
+            {
+                pr *= exposureScale;
+                pg *= exposureScale;
+                pb *= exposureScale;
+            }
+
+            if (toneCurve is not null)
+            {
+                pr = toneCurve(pr);
+                pg = toneCurve(pg);
+                pb = toneCurve(pb);
+            }
 
             or = _b00 * pr + _b01 * pg + _b02 * pb;
             og = _b10 * pr + _b11 * pg + _b12 * pb;
             ob = _b20 * pr + _b21 * pg + _b22 * pb;
-
-            or *= exposureScale;
-            og *= exposureScale;
-            ob *= exposureScale;
-
-            if (toneCurve is not null)
-            {
-                or = toneCurve(or);
-                og = toneCurve(og);
-                ob = toneCurve(ob);
-            }
         }
     }
 }

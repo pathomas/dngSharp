@@ -210,14 +210,11 @@ public static class GpuKernels
         float og = p.A10 * r + p.A11 * g + p.A12 * b;
         float ob = p.A20 * r + p.A21 * g + p.A22 * b;
 
-        if (p.HasHueSatMap != 0)
-        {
+        // Native order (dng_render.cpp): ProPhoto -> HSV -> exposure -> tone -> output.
+        // HasHueSatMap means the ProPhoto split is active; the HSV table is applied
+        // only when one is supplied.
+        if (p.HasHueSatMap != 0 && hsm.Length > 0)
             ApplyHueSatMap(hsm, p, ref or, ref og, ref ob);
-            float pr = or, pg = og, pb = ob;
-            or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
-            og = p.B10 * pr + p.B11 * pg + p.B12 * pb;
-            ob = p.B20 * pr + p.B21 * pg + p.B22 * pb;
-        }
 
         or *= p.ExposureScale;
         og *= p.ExposureScale;
@@ -228,6 +225,14 @@ public static class GpuKernels
             or = EvaluateCurve(or, curveIn, curveOut);
             og = EvaluateCurve(og, curveIn, curveOut);
             ob = EvaluateCurve(ob, curveIn, curveOut);
+        }
+
+        if (p.HasHueSatMap != 0)
+        {
+            float pr = or, pg = og, pb = ob;
+            or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
+            og = p.B10 * pr + p.B11 * pg + p.B12 * pb;
+            ob = p.B20 * pr + p.B21 * pg + p.B22 * pb;
         }
 
         int dstPlane = p.CropWidth * p.CropHeight;

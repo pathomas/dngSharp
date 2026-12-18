@@ -273,7 +273,7 @@ public class GpuStageEquivalenceTests(GpuFixture gpu, ITestOutputHelper output) 
             new DngRect(0, 0, Synthetic.Height + 1, Synthetic.Width)));
     }
 
-    /// <summary>The CPU reference chain, mirroring <c>DngSharp.Dng.Validate -jpeg</c> (minus opcodes/mask/encode).</summary>
+    /// <summary>The CPU reference chain for SDR output, in native order (exposure, tone, then output space), minus opcodes/mask/encode.</summary>
     internal static byte[] CpuPipeline(
         SimpleImage stage1, Imaging.Raw.LinearizationInfo lin, Photometric photometric, Imaging.Raw.MosaicInfo? mosaic,
         Math.DngMatrix cameraToXyz, double exposure, HueSatMap? hsm, (double, double)[]? tc, DngRect? crop,
@@ -285,7 +285,6 @@ public class GpuStageEquivalenceTests(GpuFixture gpu, ITestOutputHelper output) 
         var rgb = Stage3Renderer.Render(stage3, cameraToXyz, exposure,
             toneCurve: tc is null ? null : x => HdrToneMapper.EvaluateCurve(x, tc),
             colorSpace: cs, hueSatMap: hsm);
-        HdrToneMapper.Apply(rgb, tc);
         var bytes = new byte[rgb.Bounds.W * rgb.Bounds.H * 3];
         Stage3Renderer.GammaAndQuantize(rgb, bytes);
         return bytes;

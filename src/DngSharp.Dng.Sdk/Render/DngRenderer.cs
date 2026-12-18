@@ -192,9 +192,6 @@ public static class DngRenderer
 
         var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(profile, n.Shared);
         double baselineExposure = n.Shared.BaselineExposure;
-        var toneCurveFunc = profile?.ToneCurve is { } tc
-            ? (Func<double, double>)(x => HdrToneMapper.EvaluateCurve(x, tc))
-            : null;
 
         HueSatMap? hueSatMap = null;
         if (profile is { } p && p.Illuminants.Count > 0)
@@ -203,19 +200,46 @@ public static class DngRenderer
             hueSatMap = CameraColorMatrix.ResolveHueSatMap(p, asShotKelvin);
         }
 
-        var linearRgb = Stage3Renderer.Render(
+        if (!s.ToneMapToSdr)
+        {
+            // HDR output: exposure scale and the profile tone curve only; values
+            // above 1.0 are kept.
+            var profileCurve = profile?.ToneCurve is { } htc
+                ? (Func<double, double>)(x => HdrToneMapper.EvaluateCurve(x, htc))
+                : null;
+            return Stage3Renderer.Render(n.Stage3, camToXyz, baselineExposure,
+                toneCurve: profileCurve, host: host, colorSpace: s.ColorSpace, hueSatMap: hueSatMap);
+        }
+
+        // SDR output, native dng_render order: exposure ramp (with shadow
+        // recovery), negative-exposure darkening, then the tone curve. The tone
+        // curve is the profile's ProfileToneCurve if present, otherwise Adobe's
+        // default ACR3 curve (dng_tone_curve_acr3_default).
+        bool supportOverrange = profile?.DynamicRange == ProfileDynamicRange.HighDynamicRange;
+        double exposure = baselineExposure;   // user exposure is 0 in this render
+        double white = 1.0 / System.Math.Pow(2.0, System.Math.Max(0.0, exposure));
+        // fShadows = 5.0 scaled by ShadowScale (1.0) and Stage3Gain (1.0), in
+        // units of 0.001 (native dng_render::Render). The black point is capped
+        // below white.
+        const double shadows = 5.0;
+        double black = System.Math.Min(shadows * 1.0 * 1.0 * 0.001, 0.99 * white);
+        var ramp = new ExposureRamp(white, black, black, supportOverrange);
+        var exposureTone = new ExposureTone(exposure);
+
+        Func<double, double> toneCurve = profile?.ToneCurve is { } tc
+            ? (x => HdrToneMapper.EvaluateCurve(x, tc))
+            : Acr3DefaultToneCurve.Evaluate;
+
+        return Stage3Renderer.Render(
             n.Stage3,
             camToXyz,
             baselineExposure,
-            toneCurve: toneCurveFunc,
+            toneCurve: toneCurve,
             host: host,
             colorSpace: s.ColorSpace,
-            hueSatMap: hueSatMap);
-
-        if (s.ToneMapToSdr)
-            HdrToneMapper.Apply(linearRgb, profile?.ToneCurve, host);
-
-        return linearRgb;
+            hueSatMap: hueSatMap,
+            ramp: ramp,
+            exposureTone: exposureTone);
     }
 
     /// <summary>

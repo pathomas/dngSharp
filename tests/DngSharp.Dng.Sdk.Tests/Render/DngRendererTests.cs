@@ -35,27 +35,28 @@ public class DngRendererTests
 
     private static string Sha256Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-    // Pixel-strip hashes of the TIFFs written by the CLI (`-tif`) for these exact
-    // fixtures, captured before DngRenderer existed. The refactor must not change them.
+    // Pixel-strip hashes for these exact fixtures. Re-pinned in F3 (ACR3 default
+    // tone curve and native exposure ramp; the change is intentional). Earlier values
+    // were captured from the CLI before DngRenderer existed.
     [Fact]
-    public void RenderRgb8_gradient64_matches_pre_refactor_cli_pixels()
+    public void RenderRgb8_gradient64_pinned_pixels()
     {
         var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
-        Assert.Equal("1caeb02864d0c1bfe8d4add19fae79fdf7a620a87fd25197032d3711e0890e69", Sha256Hex(Render(dng)));
+        Assert.Equal("2121d9678efadd50cdbe24c2d48c5e2cbc0ac6e405beebde28f10d0402a02c09", Sha256Hex(Render(dng)));
     }
 
     [Fact]
-    public void RenderRgb8_circle96_matches_pre_refactor_cli_pixels()
+    public void RenderRgb8_circle96_pinned_pixels()
     {
         var dng = SyntheticDngBuilder.BuildCenteredCircleDng(96);
-        Assert.Equal("381e208035ed96ae590e850ea897952a9a6701406a2fc946f45eff0e1c90b7b9", Sha256Hex(Render(dng)));
+        Assert.Equal("c9a939dad741dcc8eb14f8a085be515cb9014d32f059e453b76bad6875415603", Sha256Hex(Render(dng)));
     }
 
     [Fact]
-    public void RenderRgb8_big_endian_gradient_matches_pre_refactor_cli_pixels()
+    public void RenderRgb8_big_endian_gradient_pinned_pixels()
     {
         var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(40, 24, bigEndian: true);
-        Assert.Equal("8050ea452fb4832d49e18e1332cdccf40da32455664ec386b62c44f6eac92d86", Sha256Hex(Render(dng)));
+        Assert.Equal("dc527df32358df1b5f5d2a617e41b28bea87e3b621b0e18921eb21bb7ced0340", Sha256Hex(Render(dng)));
     }
 
     [Fact]

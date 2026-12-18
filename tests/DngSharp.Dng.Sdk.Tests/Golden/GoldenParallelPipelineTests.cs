@@ -30,25 +30,27 @@ public class GoldenParallelPipelineTests
     private const int Serial = 1;
 
     // Fixture name → (stage1, stage2, stage3, jpeg) MD5 hex, captured with -threads 1.
+    // The jpeg hashes were re-pinned in F3 (native exposure ramp and ACR3 default
+    // tone curve, tone applied in ProPhoto). Stage hashes are unchanged.
     private static readonly Dictionary<string, string[]> Golden = new()
     {
         ["border_crop_2000"] = [
             "b5d7e27575484470e02dada85e3d7fef",
             "87777dbcb9974dd2c429accacf536310",
             "e3abded84adec32555357b2fb71d1ec6",
-            "0f5058e8764fad049c9dc92b2f4c292b",
+            "1d306cb8f6f240263e40e09276dfa1b6",
         ],
         ["checkerboard_1024"] = [
             "dfec4109a0561d62431f1255d9a07ae4",
             "9d5843b5310b96692fb00db6fe6c17fc",
             "9d5843b5310b96692fb00db6fe6c17fc",
-            "c8c7f17ea9ba625cb42e5b3e90e6c457",
+            "d5e3728aa32af3d3ee999496386014d5",
         ],
         ["gradient_1500x1000"] = [
             "2811261c7a611cdb0735973e20cc5bb4",
             "55d66fbed1cf1d84dba54dd9003bc737",
             "55d66fbed1cf1d84dba54dd9003bc737",
-            "898ef49901116c76433cb7e08623245d",
+            "fcd8afc13003e5edd832de01e3699e6a",
         ],
     };
 

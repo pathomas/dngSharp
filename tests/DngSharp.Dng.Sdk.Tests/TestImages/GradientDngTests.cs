@@ -1,3 +1,7 @@
+using DngSharp.Dng.Sdk.Codecs;
+using DngSharp.Dng.Sdk.Container;
+using DngSharp.Dng.Sdk.IO;
+using DngSharp.Dng.Sdk.Render;
 using SkiaSharp;
 
 namespace DngSharp.Dng.Sdk.Tests.TestImages;
@@ -151,43 +155,33 @@ public class GradientDngTests
     }
 
     /// <summary>
-    /// Guards the exact bug class from the "DNG left-edge render divergence"
-    /// investigation directly: the leftmost several columns of a LinearRaw
-    /// DNG with no embedded <c>ProfileToneCurve</c> must not render as a
-    /// distinct flat gray band. Currently <b>expected to fail</b> until the
-    /// <c>acr3-default-tone-curve</c> todo lands (our default tone-curve
-    /// fallback is weaker than native's, so very dark input does not lift to
-    /// the same output level). Left in place (skipped) so it can be
-    /// un-skipped as the acceptance test for that fix.
+    /// Pins the left-edge tone against native <c>dng_validate</c>. Native renders
+    /// the 64×64 gradient (raw ramp 0→65535 across the width) with the ACR3
+    /// default curve and shadow ramp, mapping column 0 to black. Measured with
+    /// the bundled <c>dng_validate.exe</c> on this fixture; the rendered values
+    /// at the sampled columns were (0, 27, 55, 93, 145, 197, 237, 255) for the
+    /// red channel. The port's remaining offset is a colour cast (about +5 on
+    /// red, −5 on blue) from the white-balance path, tracked separately.
     /// </summary>
-    [Fact(Skip = "Blocked on 'acr3-default-tone-curve' todo — our default " +
-                 "tone-curve fallback under-lifts shadows vs. native's ACR3 " +
-                 "default curve. Un-skip once that fix lands.")]
-    public void Gradient_left_edge_lifts_to_near_native_brightness()
+    [Fact]
+    public void Gradient_left_edge_matches_native_tone()
     {
-        var dngBytes = SyntheticDngBuilder.BuildGradientLeftToRightDng(Width, Height);
-        var dngPath = Path.Combine(Path.GetTempPath(), $"dng_gradient_{Guid.NewGuid():N}.dng");
-        var jpegPath = Path.Combine(Path.GetTempPath(), $"dng_gradient_{Guid.NewGuid():N}.jpg");
-        try
-        {
-            File.WriteAllBytes(dngPath, dngBytes);
-            Cli.Run(["-jpeg", jpegPath, dngPath]);
+        var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
+        using var stream = DngMemoryStream.Wrap(dng);
+        var container = DngContainer.Parse(stream);
+        var registry = new CodecRegistry();
+        registry.Register(new UncompressedDecoder());
+        var prepared = DngRenderer.Prepare(stream, container, registry);
+        var rgb = DngRenderer.RenderRgb8(prepared, new RenderSettings());
 
-            using var bitmap = SKBitmap.Decode(File.ReadAllBytes(jpegPath));
-            var px = bitmap.GetPixel(0, Height / 2);
-            double leftBrightness = (px.Red + px.Green + px.Blue) / 3.0;
-
-            // Native's ACR3 default curve + shadow-recovery ramp lifts a
-            // near-zero raw input much higher than our current SCurve
-            // fallback. Exact target TBD once the native curve is ported —
-            // placeholder threshold documents the intent.
-            Assert.True(leftBrightness > 100,
-                $"Expected near-native shadow lift at column 0; got {leftBrightness}");
-        }
-        finally
+        int[] columns = [0, 1, 2, 4, 8, 16, 32, 63];
+        int[] nativeRed = [0, 27, 55, 93, 145, 197, 237, 255];
+        for (int i = 0; i < columns.Length; i++)
         {
-            if (File.Exists(dngPath)) File.Delete(dngPath);
-            if (File.Exists(jpegPath)) File.Delete(jpegPath);
+            int row = 32;
+            int red = rgb[(row * 64 + columns[i]) * 3];
+            Assert.True(System.Math.Abs(red - nativeRed[i]) <= 8,
+                $"column {columns[i]}: port red {red}, native {nativeRed[i]}");
         }
     }
 }

@@ -133,7 +133,6 @@ public sealed class GpuRenderPipeline : IDisposable
             LastPeakDeviceBytes = System.Math.Max(peak, stage3.LengthInBytes + rgb.LengthInBytes + rgb8.LengthInBytes);
 
             RenderOnDevice(stage3.View, w, h, cropRect.L - stage1.Bounds.L, cropRect.T - stage1.Bounds.T, cw, ch, render, rgb.View);
-            if (render.ToneMapToSdr) ToneMapOnDevice(rgb.View, cw * ch, render.ToneCurve);
             _gamma(cw * ch, rgb.View, rgb8.View, new PlanarParams { PixelCount = cw * ch });
             _acc.Synchronize();
 
@@ -332,14 +331,19 @@ public sealed class GpuRenderPipeline : IDisposable
         };
 
         DngMatrix a, b;
+        // Split at ProPhoto whenever a HueSatMap or tone curve is present, so the
+        // tone curve runs in ProPhoto as on the CPU path.
         if (render.HueSatMap is { } hsm)
+        {
+            p.HueDivisions = hsm.HueDivisions;
+            p.SatDivisions = hsm.SatDivisions;
+            p.ValDivisions = hsm.ValDivisions;
+        }
+        if (render.HueSatMap is not null || render.ToneCurve is not null)
         {
             a = Stage3Renderer.CameraToOutputSpace(render.CameraToXyzD50, OutputColorSpace.ProPhotoRgb);
             b = Stage3Renderer.ProPhotoToOutputSpace(render.ColorSpace);
             p.HasHueSatMap = 1;
-            p.HueDivisions = hsm.HueDivisions;
-            p.SatDivisions = hsm.SatDivisions;
-            p.ValDivisions = hsm.ValDivisions;
         }
         else
         {
