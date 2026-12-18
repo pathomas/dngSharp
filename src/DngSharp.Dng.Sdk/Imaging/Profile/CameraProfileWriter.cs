@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using DngSharp.Dng.Sdk.Math;
 using DngSharp.Dng.Sdk.Render;
 using DngSharp.Dng.Sdk.Tiff;
@@ -77,13 +78,32 @@ public static class CameraProfileWriter
         if (profile.BaselineExposureOffset != 0.0)
             list.Add(TagBuilder.SRationalArray(DngTagCode.BaselineExposureOffset, [profile.BaselineExposureOffset], bigEndian, Denominator));
         if (profile.GainMap is { } gainMap && profile.GainTableSource != GainTableSource.RawIfdLegacy)
-            list.Add(TagBuilder.Bytes(DngTagCode.ProfileGainTableMap2, gainMap.ToBytes(version2: true, bigEndian)));
+            list.Add(TagBuilder.Undefined(DngTagCode.ProfileGainTableMap2, gainMap.ToBytes(version2: true, bigEndian)));
         if (profile.DynamicRange != ProfileDynamicRange.StandardDynamicRange)
-            list.Add(TagBuilder.UInt32(DngTagCode.ProfileDynamicRange, (uint)profile.DynamicRange, bigEndian));
+            list.Add(DynamicRangeEntry(profile, bigEndian));
         if (profile.DefaultBlackRender != DefaultBlackRender.Auto)
             list.Add(TagBuilder.UInt32(DngTagCode.DefaultBlackRender, (uint)profile.DefaultBlackRender, bigEndian));
 
         return list;
+    }
+
+    /// <summary>ProfileDynamicRange: UNDEFINED, 8 bytes: version 1, range, hint_max (float), in the file byte order.</summary>
+    private static TiffEntryToWrite DynamicRangeEntry(DngCameraProfile profile, bool bigEndian)
+    {
+        var bytes = new byte[8];
+        if (bigEndian)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(bytes, 1);
+            BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(2), (ushort)profile.DynamicRange);
+            BinaryPrimitives.WriteSingleBigEndian(bytes.AsSpan(4), profile.HintMaxOutputValue);
+        }
+        else
+        {
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes, 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(2), (ushort)profile.DynamicRange);
+            BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(4), profile.HintMaxOutputValue);
+        }
+        return TagBuilder.Undefined(DngTagCode.ProfileDynamicRange, bytes);
     }
 
     private static TiffEntryToWrite Matrix(DngTagCode tag, DngMatrix m, bool bigEndian)

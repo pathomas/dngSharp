@@ -94,7 +94,7 @@ public class RgbBackgroundTests
         var pixels = new ushort[16 * 16 * 3];
         Array.Fill(pixels, (ushort)30000);
         var dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, 16, 16, planes: 3,
-            configureIfd: (ifd, _) => ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.RGBTables, tag.ToArray())));
+            configureIfd: (ifd, _) => ifd.Entries.Add(TagBuilder.Undefined(DngTagCode.RGBTables, tag.ToArray())));
 
         var stream = DngMemoryStream.Wrap(dng);
         var container = DngContainer.Parse(stream);

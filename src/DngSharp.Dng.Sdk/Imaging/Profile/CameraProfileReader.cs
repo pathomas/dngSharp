@@ -70,8 +70,20 @@ public static class CameraProfileReader
                 : null,
         };
 
-        if (ifd.Find(DngTagCode.ProfileDynamicRange) is { } dynRange)
-            profile.DynamicRange = (ProfileDynamicRange)dynRange.GetScalarUInt(bigEndian);
+        // ProfileDynamicRange (DNG 1.7): UNDEFINED, 8 bytes: version (1), range (0 SDR, 1 HDR), hint_max (float).
+        if (ifd.Find(DngTagCode.ProfileDynamicRange) is { } dynRange && dynRange.Type == TiffDataType.Undefined
+            && dynRange.Count == 8)
+        {
+            var dr = ReadAllBytes(stream, dynRange).Span;
+            ushort version = bigEndian ? BinaryPrimitives.ReadUInt16BigEndian(dr) : BinaryPrimitives.ReadUInt16LittleEndian(dr);
+            if (version == 1)
+            {
+                ushort range = bigEndian ? BinaryPrimitives.ReadUInt16BigEndian(dr[2..]) : BinaryPrimitives.ReadUInt16LittleEndian(dr[2..]);
+                profile.DynamicRange = range == 1 ? ProfileDynamicRange.HighDynamicRange : ProfileDynamicRange.StandardDynamicRange;
+                float hint = bigEndian ? BinaryPrimitives.ReadSingleBigEndian(dr[4..]) : BinaryPrimitives.ReadSingleLittleEndian(dr[4..]);
+                if (float.IsFinite(hint) && hint > 0f) profile.HintMaxOutputValue = hint;
+            }
+        }
         // RGBTables (DNG 1.6). The final tag wins over the draft one. A malformed tag is skipped.
         var rgbFinal = ifd.Find(DngTagCode.RGBTables);
         var rgbDraftEntry = ifd.Find(DngTagCode.RGBTablesDraft);

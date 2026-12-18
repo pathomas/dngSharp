@@ -111,6 +111,16 @@ public static class TagBuilder
             Payload = EncodeUInt32(values, bigEndian),
         };
 
+    /// <summary>UNDEFINED-typed bytes (the type DNG uses for opaque tags such as ProfileGainTableMap2 and RGBTables).</summary>
+    public static TiffEntryToWrite Undefined(DngTagCode tag, ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            Tag = tag,
+            Type = TiffDataType.Undefined,
+            Count = (uint)bytes.Length,
+            Payload = bytes.ToArray(),
+        };
+
     public static TiffEntryToWrite Bytes(DngTagCode tag, ReadOnlySpan<byte> bytes) =>
         new()
         {
