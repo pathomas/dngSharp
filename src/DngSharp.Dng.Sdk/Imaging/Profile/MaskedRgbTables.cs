@@ -152,9 +152,6 @@ public sealed class MaskedRgbTables
         var gamma = (RgbTableGamma)gammaCode;
         var primaries = (RgbTablePrimaries)primariesCode;
         var gamut = (RgbTableGamut)gamutCode;
-        // Native: extension beyond the gamut is only meaningful with a non-ProPhoto space.
-        if (primaries == RgbTablePrimaries.ProPhoto && gamut == RgbTableGamut.Extend)
-            throw Bad("RGBTables: gamut extension is not allowed with ProPhoto primaries.");
 
         var pt = (RgbTablePixelType)pixelType;
         int pixelBytes = pt switch

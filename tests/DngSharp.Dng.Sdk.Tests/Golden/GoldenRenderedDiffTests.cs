@@ -44,6 +44,13 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
         return data;
     }
 
+    /// <summary>Fails when DNG_GOLDEN_REQUIRED=1, so a missing golden cannot pass silently in a run that needs it.</summary>
+    private static void RequireGolden(string sample, string why)
+    {
+        if (Environment.GetEnvironmentVariable("DNG_GOLDEN_REQUIRED") == "1")
+            Assert.Fail($"{sample}: golden required but not checked ({why}).");
+    }
+
     [Theory]
     [MemberData(nameof(Samples))]
     public void Managed_render_is_close_to_native(string sample)
@@ -51,7 +58,12 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
         var golden = Path.Combine(RepoRoot, "tests", "golden", sample, "rendered.tif");
         var source = Path.Combine(RepoRoot, "dng_sdk_1_7_1", "sample_files", sample + ".dng");
 
-        if (!File.Exists(golden) || !File.Exists(source)) return;
+        if (!File.Exists(golden) || !File.Exists(source))
+        {
+            // xUnit 2 cannot skip at run time, so a missing golden reports Passed unless it is required.
+            RequireGolden(sample, "golden or source missing");
+            return;
+        }
         if (Skip.TryGetValue(sample, out var reason))
         {
             output.WriteLine($"{sample}: skipped ({reason})");
@@ -60,6 +72,7 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
         if (new FileInfo(golden).Length > LargeFileBytes && Environment.GetEnvironmentVariable("DNG_GOLDEN_LARGE") != "1")
         {
             output.WriteLine($"{sample}: skipped (large golden; set DNG_GOLDEN_LARGE=1)");
+            RequireGolden(sample, "large golden not enabled");
             return;
         }
 

@@ -109,7 +109,6 @@ public class MaskedRgbTablesTests
         yield return [Tag(false, false, Table("x", 2, 3, 0, 0, 0, ok, false))];                 // pixel type 3
         yield return [Tag(false, false, Table("x", 2, 1, 5, 0, 0, ok, false))];                 // unknown gamma
         yield return [Tag(false, false, Table("x", 2, 1, 0, 5, 0, ok, false))];                 // unknown primaries
-        yield return [Tag(false, false, Table("x", 2, 1, 0, 4, 1, ok, false))];                 // ProPhoto with extension
         yield return [Tag(false, false, Table("x", 2, 1, 0, 0, 0, new byte[10], false))];        // samples truncated
         yield return [new byte[] { 21, 0, 0, 0, 0, 0, 0, 0 }];                                   // too many tables
         yield return [new byte[] { 1, 0, 0, 0, 7, 0, 0, 0 }];                                    // bad composite method

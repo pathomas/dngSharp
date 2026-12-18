@@ -28,6 +28,8 @@ public sealed class GainTableMap
 
     private readonly float[] _samples;
     private readonly byte[] _rawData;
+    // Byte order the raw samples were read in; ToBytes swaps them when the target differs.
+    private bool _sourceBigEndian;
 
     private GainTableMap(
         int pointsV, int pointsH, double spacingV, double spacingH, double originV, double originH,
@@ -158,9 +160,11 @@ public sealed class GainTableMap
             values[i] = x;
         }
 
-        return new GainTableMap(
+        var map = new GainTableMap(
             (int)pointsV, (int)pointsH, spacingV, spacingH, originV, originH, (int)numTablePoints,
             weights, dataType, gamma, gainMin, gainMax, values, raw);
+        map._sourceBigEndian = bigEndian;
+        return map;
     }
 
     /// <summary>
@@ -188,8 +192,19 @@ public sealed class GainTableMap
             PutF32(span, 72, GainMin, bigEndian);
             PutF32(span, 76, GainMax, bigEndian);
         }
-        _rawData.CopyTo(bytes, headerBytes);
+        var raw = (byte[])_rawData.Clone();
+        if (bigEndian != _sourceBigEndian) SwapSamples(raw, DataType);
+        raw.CopyTo(bytes, headerBytes);
         return bytes;
+    }
+
+    /// <summary>Reverses the byte order of each sample in place. UInt8 samples are unaffected.</summary>
+    private static void SwapSamples(byte[] raw, GainTableDataType dataType)
+    {
+        int size = dataType switch { GainTableDataType.UInt8 => 1, GainTableDataType.Float32 => 4, _ => 2 };
+        if (size == 1) return;
+        for (int at = 0; at + size <= raw.Length; at += size)
+            Array.Reverse(raw, at, size);
     }
 
     private static DngException Bad(string message) => new(DngError.BadFormat, message);

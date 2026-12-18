@@ -54,6 +54,12 @@ public sealed class PreparedNegative
 
     /// <summary>Offset of <see cref="Stage3"/>'s origin within <see cref="UncroppedBounds"/> (row).</summary>
     public int CropOffsetY { get; init; }
+
+    /// <summary>Stage 3 origin (sensor coordinates) inside the gain frame. The gain map sits at this plus the crop offset.</summary>
+    public int Stage3OriginX { get; init; }
+
+    /// <summary>Stage 3 origin (sensor coordinates) inside the gain frame, row.</summary>
+    public int Stage3OriginY { get; init; }
 }
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>
@@ -137,7 +143,9 @@ public static class DngRenderer
         // Crop to the "clean" rendered-image rect. DefaultCropArea is what
         // dng_render.cpp uses; fall back to ActiveArea when absent.
         var renderCrop = result.DefaultCropArea ?? result.ActiveArea;
-        var uncropped = simpleStage3.Bounds;
+        // Native positions the gain map over the ActiveArea frame, not the full sensor.
+        var uncropped = result.ActiveArea ?? simpleStage3.Bounds;
+        int stage3OriginX = (int)simpleStage3.Bounds.L, stage3OriginY = (int)simpleStage3.Bounds.T;
         int cropOffsetX = 0, cropOffsetY = 0;
         string? maskWarning = null;
         if (renderCrop is { } cropRect)
@@ -200,6 +208,8 @@ public static class DngRenderer
             UncroppedBounds = uncropped,
             CropOffsetX = cropOffsetX,
             CropOffsetY = cropOffsetY,
+            Stage3OriginX = stage3OriginX,
+            Stage3OriginY = stage3OriginY,
         };
     }
 
@@ -268,9 +278,11 @@ public static class DngRenderer
             toneCurve = Acr3DefaultToneCurve.Evaluate;
         }
 
+        // Native: the selected profile's own gain map, else the negative's (IFD 0 or Raw IFD), even with a ProfileOverride.
+        var gainMap = EffectiveGainMap(n, s);
         return new RenderInputs(camToXyz, baselineExposure, hueSatMap, ramp, exposureTone,
             curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred,
-            profile?.GainMap, n.UncroppedBounds, n.CropOffsetX + n.UncroppedBounds.L, n.CropOffsetY + n.UncroppedBounds.T,
+            gainMap, n.UncroppedBounds, n.CropOffsetX + n.Stage3OriginX, n.CropOffsetY + n.Stage3OriginY,
             BackgroundTable(profile));
     }
 
@@ -376,6 +388,20 @@ public static class DngRenderer
     /// It has the lowest precedence, so an IFD 0 map set by the reader wins. A file with only
     /// the legacy map gets an empty profile to carry it. A malformed map is skipped.
     /// </summary>
+    /// <summary>
+    /// The gain table map a render uses: the selected profile's own map, else the negative's
+    /// (IFD 0 or Raw IFD) map. Native falls back this way even when a ProfileOverride is given.
+    /// </summary>
+    public static GainTableMap? EffectiveGainMap(PreparedNegative n, RenderSettings s)
+    {
+        var profile = s.ProfileOverride ?? n.Profile;
+        if (profile?.GainMap is { } own) return own;
+        if (s.ProfileOverride is not null
+            && n.Profile?.GainTableSource is GainTableSource.Ifd0 or GainTableSource.RawIfdLegacy)
+            return n.Profile?.GainMap;
+        return null;
+    }
+
     private static DngCameraProfile? WithLegacyGainMap(DngCameraProfile? profile, DngContainer container, DngStream stream)
     {
         var entry = FindTag(container.TopLevelIfds, DngTagCode.ProfileGainTableMap);
