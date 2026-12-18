@@ -81,6 +81,12 @@ public sealed class DngShared
     public DngVector? AnalogBalance { get; set; }
 
     public double BaselineExposure { get; set; }
+
+    /// <summary>
+    /// ShadowScale (0xC633): scales the shadow-ramp black point. Default 1. Native reads it into the negative
+    /// (SetShadowScale) and uses it in the exposure ramp black point.
+    /// </summary>
+    public double ShadowScale { get; set; } = 1.0;
     public double BaselineNoise { get; set; } = 1.0;
     public double BaselineSharpness { get; set; } = 1.0;
     public double LinearResponseLimit { get; set; } = 1.0;

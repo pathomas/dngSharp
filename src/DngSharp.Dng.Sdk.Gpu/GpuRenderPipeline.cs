@@ -25,6 +25,7 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="NativeSdrTone">Apply the tone curve in native SDR order (ProPhoto, hue-preserving). False keeps the legacy per-channel order that Stage3Renderer uses by default.</param>
 /// <param name="Ramp">Exposure ramp (native dng_function_exposure_ramp); replaces the plain exposure scale when set.</param>
 /// <param name="ExposureTone">Negative-exposure darkening applied inside the tone chain.</param>
+/// <param name="CameraWhite">Camera white per channel; camera values are clipped to it before the matrix (native). Null means no clip.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
@@ -34,7 +35,8 @@ public sealed record GpuRenderParams(
     bool ToneMapToSdr = true,
     bool NativeSdrTone = false,
     ExposureRamp? Ramp = null,
-    ExposureTone? ExposureTone = null);
+    ExposureTone? ExposureTone = null,
+    DngVector? CameraWhite = null);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -388,6 +390,8 @@ public sealed class GpuRenderPipeline : IDisposable
         p.A00 = (float)a[0, 0]; p.A01 = (float)a[0, 1]; p.A02 = (float)a[0, 2];
         p.A10 = (float)a[1, 0]; p.A11 = (float)a[1, 1]; p.A12 = (float)a[1, 2];
         p.A20 = (float)a[2, 0]; p.A21 = (float)a[2, 1]; p.A22 = (float)a[2, 2];
+        var cw = render.CameraWhite ?? DngVector.Of(1.0, 1.0, 1.0);
+        p.ClipR = (float)cw[0]; p.ClipG = (float)cw[1]; p.ClipB = (float)cw[2];
         p.B00 = (float)b[0, 0]; p.B01 = (float)b[0, 1]; p.B02 = (float)b[0, 2];
         p.B10 = (float)b[1, 0]; p.B11 = (float)b[1, 1]; p.B12 = (float)b[1, 2];
         p.B20 = (float)b[2, 0]; p.B21 = (float)b[2, 1]; p.B22 = (float)b[2, 2];

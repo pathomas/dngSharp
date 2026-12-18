@@ -50,7 +50,7 @@ public class GoldenParallelPipelineTests
             "2811261c7a611cdb0735973e20cc5bb4",
             "55d66fbed1cf1d84dba54dd9003bc737",
             "55d66fbed1cf1d84dba54dd9003bc737",
-            "b3ef5553ed13f6db9dd3e58b8ec6c5a8",
+            "5a54d37edb2b84d8a20ac50e58f5edbd",
         ],
     };
 

@@ -236,9 +236,11 @@ public static class DngRenderer
         double exposure = baselineExposure;   // user exposure is 0 in this render
         double white = 1.0 / System.Math.Pow(2.0, System.Math.Max(0.0, exposure));
         // Output-referred files and DefaultBlackRender = None use no shadow ramp (native fShadows = 0).
-        // Otherwise fShadows = 5.0, scaled by ShadowScale (1.0) and Stage3Gain (1.0), in units of 0.001.
+        // Otherwise fShadows = 5.0, scaled by the file's ShadowScale, in units of 0.001. Native also multiplies by
+        // Stage3Gain (2^BaselineExposure) because it applies that gain before the ramp; our raw-domain ramp carries the
+        // same gain in its white point, so the raw-domain black point has no Stage3Gain factor.
         double shadows = n.OutputReferred || profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
-        double black = System.Math.Min(shadows * 1.0 * 1.0 * 0.001, 0.99 * white);
+        double black = System.Math.Min(shadows * n.Shared.ShadowScale * 0.001, 0.99 * white);
         var ramp = new ExposureRamp(white, black, black, overrange);
         var exposureTone = new ExposureTone(exposure);
 
@@ -272,7 +274,8 @@ public static class DngRenderer
         return new RenderInputs(camToXyz, baselineExposure, hueSatMap, ramp, exposureTone,
             curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred,
             gainMap, n.UncroppedBounds, n.CropOffsetX + n.Stage3OriginX, n.CropOffsetY + n.Stage3OriginY,
-            BackgroundTable(profile));
+            BackgroundTable(profile),
+            Stage3Renderer.ResolveCameraWhite(profile, n.Shared));
     }
 
     /// <summary>
@@ -299,7 +302,8 @@ public static class DngRenderer
             gainArea: inp.GainArea,
             gainOffsetX: inp.GainOffsetX,
             gainOffsetY: inp.GainOffsetY,
-            rgbBackground: inp.RgbBackground);
+            rgbBackground: inp.RgbBackground,
+            cameraWhite: inp.CameraWhite);
     }
 
     /// <summary>

@@ -1,5 +1,5 @@
 using DngSharp.Dng.Sdk.Imaging.Profile;
-
+using DngSharp.Dng.Sdk.Math;
 namespace DngSharp.Dng.Sdk.Render;
 
 /// <summary>
@@ -22,4 +22,5 @@ public sealed record RenderInputs(
     DngSharp.Dng.Sdk.Primitives.DngRect GainArea,
     int GainOffsetX,
     int GainOffsetY,
-    RgbTableTransform? RgbBackground);
+    RgbTableTransform? RgbBackground,
+    DngVector? CameraWhite = null);

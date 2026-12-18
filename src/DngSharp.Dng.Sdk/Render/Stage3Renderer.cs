@@ -192,18 +192,40 @@ public static class Stage3Renderer
         if (fi.ForwardMatrix is null)
             return CameraWhitePoint.CameraToPcsFromColorMatrix(fi.ColorMatrix, white);
 
-        // Camera white at the white point, normalised to max 1 and pinned to [0.001, 1] as native does.
-        var cameraWhite = fi.ColorMatrix * white.ToXyz();
-        double maxWhite = cameraWhite.MaxEntry();
-        var cw = new DngVector(3);
-        for (int i = 0; i < 3; i++)
-            cw[i] = System.Math.Clamp(cameraWhite[i] / maxWhite, 0.001, 1.0);
+        var cw = CameraWhiteFor(fi, white);
 
         var abcc = CameraWhitePoint.AnalogBalanceMatrix(shared) * (fi.CameraCalibration ?? DngMatrix.Identity3x3());
         var individualToReference = DngMatrix.Invert(abcc);
         var refCameraWhite = individualToReference * cw;
 
         return fi.ForwardMatrix * DngMatrix.Invert(refCameraWhite.AsDiagonal()) * individualToReference;
+    }
+
+    /// <summary>
+    /// Camera white at the white point (native <c>fCameraWhite</c>): <c>ColorMatrix(white) × XYZ(white)</c>,
+    /// normalised to max 1 and pinned to [0.001, 1].
+    /// </summary>
+    private static DngVector CameraWhiteFor(CameraWhitePoint.Interpolated fi, XyCoord white)
+    {
+        var cameraWhite = fi.ColorMatrix * white.ToXyz();
+        double maxWhite = cameraWhite.MaxEntry();
+        var cw = new DngVector(3);
+        for (int i = 0; i < 3; i++)
+            cw[i] = System.Math.Clamp(cameraWhite[i] / maxWhite, 0.001, 1.0);
+        return cw;
+    }
+
+    /// <summary>
+    /// The camera white the renderer clips camera values to (native <c>fCameraWhite</c>). Identity (1,1,1)
+    /// when there is no colour matrix to derive it from.
+    /// </summary>
+    public static DngVector ResolveCameraWhite(DngCameraProfile? profile, DngShared shared)
+    {
+        ArgumentNullException.ThrowIfNull(shared);
+        if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null))
+            return DngVector.Of(1.0, 1.0, 1.0);
+        var white = SelectCameraWhite(profile, shared);
+        return CameraWhiteFor(CameraWhitePoint.FindXyzToCamera(profile, shared, white), white);
     }
 
     /// <summary>
@@ -246,6 +268,7 @@ public static class Stage3Renderer
     /// <param name="gainOffsetX">Offset from this image's columns to the uncropped column (crop origin plus bounds).</param>
     /// <param name="gainOffsetY">Offset from this image's rows to the uncropped row.</param>
     /// <param name="rgbBackground">Background RGB table (RGBTables entry with no semantic mask), applied after the tone curve on the native path.</param>
+    /// <param name="cameraWhite">Per-channel camera white: camera values are clipped to it before the camera-to-ProPhoto matrix (native). Null means no clip.</param>
     /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
@@ -266,7 +289,8 @@ public static class Stage3Renderer
         DngRect? gainArea = null,
         int gainOffsetX = 0,
         int gainOffsetY = 0,
-        RgbTableTransform? rgbBackground = null)
+        RgbTableTransform? rgbBackground = null,
+        DngVector? cameraWhite = null)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -313,7 +337,8 @@ public static class Stage3Renderer
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
                                                 native, lookTable, overrange,
                                                 gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
-                                                System.Math.Pow(2.0, baselineExposure), rgbBackground, host?.MaxTileEdgePixels ?? 256);
+                                                System.Math.Pow(2.0, baselineExposure), rgbBackground,
+                                                cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
@@ -622,9 +647,13 @@ public static class Stage3Renderer
         int gainOffsetY,
         double gainExposure,
         RgbTableTransform? rgbBackground,
+        DngVector cameraWhite,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
+
+        // Native clips each camera channel to its camera white before the camera-to-ProPhoto matrix.
+        private readonly double _clipR = cameraWhite[0], _clipG = cameraWhite[1], _clipB = cameraWhite[2];
 
         public void Process(int threadIndex, DngRect tile)
         {
@@ -700,12 +729,18 @@ public static class Stage3Renderer
         /// (reference space) → HSV hue/sat/value correction (spec 6.3.7) →
         /// output space → baseline exposure → optional tone curve.
         /// </summary>
+        private static double PinUnit(double x) => double.IsNaN(x) ? 0.0 : System.Math.Clamp(x, 0.0, 1.0);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void Transform(double cr, double cg, double cb, int px, int py, out double or, out double og, out double ob)
         {
-            double pr = _a00 * cr + _a01 * cg + _a02 * cb;
-            double pg = _a10 * cr + _a11 * cg + _a12 * cb;
-            double pb = _a20 * cr + _a21 * cg + _a22 * cb;
+            // Native RefBaselineABCtoRGB: clip to camera white, convert, then pin ProPhoto to [0, 1].
+            cr = System.Math.Min(cr, _clipR);
+            cg = System.Math.Min(cg, _clipG);
+            cb = System.Math.Min(cb, _clipB);
+            double pr = PinUnit(_a00 * cr + _a01 * cg + _a02 * cb);
+            double pg = PinUnit(_a10 * cr + _a11 * cg + _a12 * cb);
+            double pb = PinUnit(_a20 * cr + _a21 * cg + _a22 * cb);
 
             hueSatMap?.Apply(ref pr, ref pg, ref pb, overrange);
 

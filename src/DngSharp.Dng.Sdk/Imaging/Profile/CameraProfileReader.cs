@@ -55,6 +55,13 @@ public static class CameraProfileReader
         if (ifd.Find(DngTagCode.BaselineExposure) is { } baselineExposure)
             shared.BaselineExposure = ReadScalarSRationalDouble(stream, baselineExposure, bigEndian);
 
+        if (ifd.Find(DngTagCode.ShadowScale) is { } shadowScale)
+        {
+            var values = ReadURationalDoubles(stream, shadowScale, bigEndian);
+            if (values.Length > 0)
+                shared.ShadowScale = values[0];
+        }
+
         // Native compares these ASCII signatures as strings; an MD5 of the string compares the same.
         shared.CameraCalibrationSignature = SignatureOf(ReadAsciiTag(stream, ifd, DngTagCode.CameraCalibrationSignature));
         shared.ProfileCalibrationSignature = SignatureOf(ReadAsciiTag(stream, ifd, DngTagCode.ProfileCalibrationSignature));

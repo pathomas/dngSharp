@@ -42,7 +42,7 @@ public class DngRendererTests
     public void RenderRgb8_gradient64_pinned_pixels()
     {
         var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
-        Assert.Equal("1f9cff99ccf8c1ec7ee6bdccde11faa1f42dfbeb81fddbc3e19c732a3529729d", Sha256Hex(Render(dng)));
+        Assert.Equal("ed157d4f18f7481ab59e0643d69aeca8694aaacd59c336688ba953a93b60b09f", Sha256Hex(Render(dng)));
     }
 
     [Fact]

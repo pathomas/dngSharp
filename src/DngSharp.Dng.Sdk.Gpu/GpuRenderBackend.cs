@@ -45,7 +45,8 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
             ToneMapToSdr: true,
             NativeSdrTone: true,
             Ramp: inp.Ramp,
-            ExposureTone: inp.ExposureTone);
+            ExposureTone: inp.ExposureTone,
+            CameraWhite: inp.CameraWhite);
 
         var linear = pipeline.Render(n.Stage3, render);
         return DngRenderer.Quantize8(linear, n.Mask);

@@ -43,6 +43,9 @@ public struct RenderParams
 
     public float ExposureScale;
 
+    /// <summary>Camera white per channel: camera values are clipped to it before the matrix (native).</summary>
+    public float ClipR, ClipG, ClipB;
+
     public int HasHueSatMap;
     public int NativeTone;
     public int HasRamp;
@@ -218,9 +221,19 @@ public static class GpuKernels
 
         float r = src[s], g = src[s + srcPlane], b = src[s + 2 * srcPlane];
 
+        // Native RefBaselineABCtoRGB: clip to camera white, convert, then pin ProPhoto to [0, 1].
+        r = XMath.Min(r, p.ClipR);
+        g = XMath.Min(g, p.ClipG);
+        b = XMath.Min(b, p.ClipB);
         float or = p.A00 * r + p.A01 * g + p.A02 * b;
         float og = p.A10 * r + p.A11 * g + p.A12 * b;
         float ob = p.A20 * r + p.A21 * g + p.A22 * b;
+        if (p.HasHueSatMap != 0)
+        {
+            or = XMath.Clamp(or, 0f, 1f);
+            og = XMath.Clamp(og, 0f, 1f);
+            ob = XMath.Clamp(ob, 0f, 1f);
+        }
 
         // HasHueSatMap = the ProPhoto split is active. HSV only when a table is given.
         if (p.HasHueSatMap != 0 && hsm.Length > 0)
