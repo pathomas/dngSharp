@@ -105,6 +105,30 @@ public class DngCopierTests
         Assert.Equal(viaOverride, viaCopy);
     }
 
+    [Fact]
+    public void Copy_keeps_the_exif_ifd_readable()
+    {
+        var sample = Path.Combine(SamplesDir, "05_PGTM2_unsigned8.dng");
+        if (!File.Exists(sample)) return;
+
+        var dng = File.ReadAllBytes(sample);
+        var copy = Copy(dng);
+        var srcExif = ExifTags(dng);
+        Assert.NotEmpty(srcExif);
+        Assert.Equal(srcExif, ExifTags(copy));
+    }
+
+    /// <summary>Tags of the EXIF IFD of IFD 0 (empty when absent).</summary>
+    private static List<ushort> ExifTags(byte[] file)
+    {
+        using var stream = DngMemoryStream.Wrap(file);
+        var container = DngContainer.Parse(stream);
+        var exif = container.TopLevelIfds[0].Find(DngSharp.Dng.Sdk.Tiff.DngTagCode.ExifIFD);
+        if (exif is null) return [];
+        var ifd = DngSharp.Dng.Sdk.Container.TiffIfd.Read(stream, container.Header.BigTiff, exif.GetScalarUInt(stream.BigEndian));
+        return ifd.Entries.Select(e => (ushort)e.Tag).ToList();
+    }
+
     private static byte[] Render(byte[] dng, RenderSettings settings)
     {
         using var stream = DngMemoryStream.Wrap(dng);

@@ -29,6 +29,11 @@ public static class DngCopier
         DngTagCode.BaselineExposureOffset, DngTagCode.DefaultBlackRender,
         DngTagCode.ProfileName, DngTagCode.ProfileCopyright,
         DngTagCode.ProfileCalibrationSignature,
+        DngTagCode.CalibrationIlluminant3, DngTagCode.CameraCalibration3,
+        DngTagCode.ColorMatrix3, DngTagCode.ForwardMatrix3,
+        DngTagCode.IlluminantData1, DngTagCode.IlluminantData2, DngTagCode.IlluminantData3,
+        DngTagCode.ProfileDynamicRange, DngTagCode.ProfileGroupName, DngTagCode.ProfileEmbedPolicy,
+        DngTagCode.ProfileGainTableMap, DngTagCode.ProfileGainTableMap2, DngTagCode.RGBTables,
     ];
 
     /// <summary>
@@ -49,13 +54,13 @@ public static class DngCopier
         for (int i = 0; i < container.TopLevelIfds.Count; i++)
         {
             var replace = i == 0 ? replaceProfile : null;
-            ifds.Add(BuildIfd(source, dest, container.TopLevelIfds[i], bigEndian, replace));
+            ifds.Add(BuildIfd(source, dest, container.TopLevelIfds[i], bigEndian, container.Header.BigTiff, replace));
         }
 
         new TiffWriter(bigEndian).Write(dest, ifds);
     }
 
-    private static TiffIfdToWrite BuildIfd(DngStream source, DngStream dest, TiffIfd src, bool bigEndian, DngCameraProfile? replaceProfile)
+    private static TiffIfdToWrite BuildIfd(DngStream source, DngStream dest, TiffIfd src, bool bigEndian, bool bigTiff, DngCameraProfile? replaceProfile)
     {
         var dst = new TiffIfdToWrite();
         var countsEntries = new Dictionary<DngTagCode, TiffIfdEntry>();
@@ -80,9 +85,26 @@ public static class DngCopier
                 continue;
             }
 
+            if (e.Tag is DngTagCode.ExifIFD or DngTagCode.GPSInfo or (DngTagCode)0xA005 or DngTagCode.ExtraCameraProfiles)
+            {
+                // Pointer to another IFD: re-serialise the nested IFDs so the offset is right in the copy.
+                var pointed = ReadNestedIfds(source, e, bigEndian, bigTiff)
+                    .Select(nested => BuildIfd(source, dest, nested, bigEndian, bigTiff, null)).ToList();
+                if (pointed.Count == 0) continue;
+                dst.Entries.Add(new TiffEntryToWrite
+                {
+                    Tag = e.Tag,
+                    Type = TiffDataType.Long,
+                    Count = (uint)pointed.Count,
+                    Payload = ReadOnlyMemory<byte>.Empty,
+                    SubIfds = pointed,
+                });
+                continue;
+            }
+
             if (e.Tag == DngTagCode.SubIFDs)
             {
-                var nested = src.SubIfds.Select(sub => BuildIfd(source, dest, sub, bigEndian, null)).ToList();
+                var nested = src.SubIfds.Select(sub => BuildIfd(source, dest, sub, bigEndian, bigTiff, null)).ToList();
                 if (nested.Count == 0) continue;
                 dst.Entries.Add(new TiffEntryToWrite
                 {
@@ -102,6 +124,21 @@ public static class DngCopier
             dst.Entries.AddRange(CameraProfileWriter.BuildEntries(replaceProfile, bigEndian));
 
         return dst;
+    }
+
+    /// <summary>Reads the IFDs an offset-valued entry points to. Malformed offsets are skipped.</summary>
+    private static List<TiffIfd> ReadNestedIfds(DngStream source, TiffIfdEntry e, bool bigEndian, bool bigTiff)
+    {
+        var result = new List<TiffIfd>();
+        long[] offsets;
+        try { offsets = ReadUIntArray(source, e, bigEndian); }
+        catch (DngException) { return result; }
+        foreach (var off in offsets)
+        {
+            if (off <= 0 || off >= source.Length) continue;
+            result.Add(TiffIfd.Read(source, bigTiff, off));
+        }
+        return result;
     }
 
     /// <summary>Copies one non-offset entry verbatim (inline or out-of-line payload).</summary>

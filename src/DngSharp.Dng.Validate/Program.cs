@@ -85,7 +85,7 @@ static class Cli
             if (opts.DngOutput is { } outPath)
                 RoundTripDng(stream, container, outPath, opts.ExternalProfile);
 
-            if (opts.JpegOutput is not null || opts.WebPOutput is not null || opts.TifOutput is not null)
+            if (opts.JpegOutput is not null || opts.WebPOutput is not null || opts.TifOutput is not null || opts.PngOutput is not null)
                 RenderAndSave(stream, container, opts);
 
             if (opts.Stage1Output is not null || opts.Stage2Output is not null || opts.Stage3Output is not null)

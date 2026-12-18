@@ -48,3 +48,6 @@ tests/golden/*/
 # OS junk
 Thumbs.db
 .DS_Store
+
+# Native dng_validate renders written locally by the golden diff (not committed).
+tests/golden/*/rendered.tif

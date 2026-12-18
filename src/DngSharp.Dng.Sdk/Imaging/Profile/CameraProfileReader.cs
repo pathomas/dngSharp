@@ -70,6 +70,8 @@ public static class CameraProfileReader
                 : null,
         };
 
+        if (ifd.Find(DngTagCode.ProfileDynamicRange) is { } dynRange)
+            profile.DynamicRange = (ProfileDynamicRange)dynRange.GetScalarUInt(bigEndian);
         profile.Name = ReadAsciiTag(stream, ifd, DngTagCode.ProfileName) ?? string.Empty;
         profile.CopyrightInfo = ReadAsciiTag(stream, ifd, DngTagCode.ProfileCopyright) ?? string.Empty;
         if (ifd.Find(DngTagCode.BaselineExposureOffset) is { } bexOffset)
@@ -323,6 +325,8 @@ public static class CameraProfileReader
         if (dataEntry.Type != TiffDataType.Float) return null;
 
         var (h, s, v) = dims;
+        // Per-axis cap first, so the product below cannot overflow.
+        if (h > 4096 || s > 4096 || v > 4096) return null;
         long samples = (long)h * s * v;
         if (samples > TableMaxSamples) return null;
 
@@ -428,7 +432,9 @@ public static class CameraProfileReader
             return entry.InlineValue[..length];
         }
 
-        if (entry.PayloadSize > int.MaxValue)
+        // A value that runs past the end of the file is malformed: report it as empty before allocating.
+        if (entry.PayloadSize > int.MaxValue || entry.ValueOffset < 0
+            || (ulong)entry.ValueOffset + entry.PayloadSize > (ulong)stream.Length)
             return ReadOnlyMemory<byte>.Empty;
 
         var buffer = new byte[(int)entry.PayloadSize];
