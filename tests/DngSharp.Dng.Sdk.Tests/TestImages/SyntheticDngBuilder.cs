@@ -235,7 +235,10 @@ public static class SyntheticDngBuilder
     // TiffWriter's deferred-blob offset patching happens after Write()
     // returns (mirrors the pattern in TiffWriterRoundTripTests); collected
     // here and applied immediately after each Write() call above.
-    private static readonly List<(long Pos, uint Value, bool BigEndian)> Patches = [];
+    // Per-thread: xUnit runs test classes in parallel, and a shared list let two builds apply each
+    // other's offset patches (a truncated DNG and a flaky copier test).
+    [ThreadStatic] private static List<(long Pos, uint Value, bool BigEndian)>? _patches;
+    private static List<(long Pos, uint Value, bool BigEndian)> Patches => _patches ??= [];
 
     private static TiffEntryToWrite SRationalMatrix3X3Identity(DngTagCode tag, bool bigEndian)
     {
