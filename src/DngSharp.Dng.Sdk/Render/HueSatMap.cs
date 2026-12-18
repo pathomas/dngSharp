@@ -129,7 +129,7 @@ public sealed class HueSatMap
     /// which is an intentional deviation from the native SDR-only
     /// <c>Pin_real32</c> clip; see class remarks on <see cref="Stage3Renderer"/>).
     /// </summary>
-    public void Apply(ref double r, ref double g, ref double b)
+    public void Apply(ref double r, ref double g, ref double b, bool overrange = false)
     {
         // Native pins RGB >= 0 before RGBtoHSV (DNG_PinnedNonnegativeRGBtoHSV);
         // upper bound is intentionally NOT clamped here to preserve HDR highlights.
@@ -137,6 +137,16 @@ public sealed class HueSatMap
         double rr = double.IsNaN(r) ? 0.0 : System.Math.Max(r, 0.0);
         double gg = double.IsNaN(g) ? 0.0 : System.Math.Max(g, 0.0);
         double bb = double.IsNaN(b) ? 0.0 : System.Math.Max(b, 0.0);
+
+        // Overrange (HDR) profiles encode RGB before HSV when there is a value axis, and decode after
+        // (native RefBaselineHueSatMap). The encoded domain is [0, 1).
+        bool encode = overrange && ValDivisions > 1;
+        if (encode)
+        {
+            rr = HdrEncoding.Encode(rr);
+            gg = HdrEncoding.Encode(gg);
+            bb = HdrEncoding.Encode(bb);
+        }
 
         RgbToHsv(rr, gg, bb, out double h, out double s, out double v);
 
@@ -261,6 +271,13 @@ public sealed class HueSatMap
             v = System.Math.Max(v * valScale, 0.0); // lower-bound only; see remarks re: HDR headroom
 
         HsvToRgb(h, s, v, out r, out g, out b);
+
+        if (encode)
+        {
+            r = HdrEncoding.Decode(r);
+            g = HdrEncoding.Decode(g);
+            b = HdrEncoding.Decode(b);
+        }
     }
 
     /// <summary>sRGB transfer (linear to encoded), as native dng_function_GammaEncode_sRGB.</summary>

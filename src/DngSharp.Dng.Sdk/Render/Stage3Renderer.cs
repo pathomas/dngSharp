@@ -290,7 +290,8 @@ public static class Stage3Renderer
     /// (non-SIMD) path when present.</param>
     /// <param name="ramp">Optional exposure ramp (native <c>dng_function_exposure_ramp</c>). When set it replaces the plain <paramref name="baselineExposure"/> scale.</param>
     /// <param name="exposureTone">Optional negative-exposure darkening applied before <paramref name="toneCurve"/> (native <c>dng_function_exposure_tone</c>).</param>
-    /// <param name="lookTable">Optional look table (ProfileLookTable), applied only on the native SDR path, after exposure and before the tone curve.</param>
+    /// <param name="lookTable">Optional look table (ProfileLookTable), applied on the native path after exposure and before the tone curve.</param>
+    /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
     public static SimpleImage Render(
@@ -304,7 +305,8 @@ public static class Stage3Renderer
         ExposureRamp? ramp = null,
         ExposureTone? exposureTone = null,
         bool nativeSdrTone = false,
-        HueSatMap? lookTable = null)
+        HueSatMap? lookTable = null,
+        bool overrange = false)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -317,9 +319,10 @@ public static class Stage3Renderer
         // hue-preserving max/min/mid rule (DoBaselineRGBTone). The legacy order
         // (HDR, and direct callers that do not opt in) applies the curve per
         // channel after the output matrix, exactly as before.
+        bool native = nativeSdrTone || overrange;
         Func<double, double>? exposureFunc = null;
         Func<double, double>? toneChain = toneCurve;
-        if (nativeSdrTone)
+        if (native)
         {
             exposureFunc = ramp is null ? null : ramp.Evaluate;
             if (exposureTone is not null)
@@ -333,7 +336,7 @@ public static class Stage3Renderer
             }
         }
 
-        if (hueSatMap is null && !nativeSdrTone)
+        if (hueSatMap is null && !native)
         {
             var combined = CameraToOutputSpace(cameraToXyzD50, colorSpace);
             var task = new RenderTask(stage3, output, combined, exposureScale, toneCurve,
@@ -348,7 +351,7 @@ public static class Stage3Renderer
             var proPhotoToOutput = ProPhotoToOutputSpace(colorSpace);
             var task = new HueSatMapRenderTask(stage3, output, cameraToProPhoto, proPhotoToOutput,
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
-                                                nativeSdrTone, lookTable, host?.MaxTileEdgePixels ?? 256);
+                                                native, lookTable, overrange, host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
@@ -648,6 +651,7 @@ public static class Stage3Renderer
         Func<double, double>? toneCurve,
         bool toneInProPhoto,
         HueSatMap? lookTable,
+        bool overrange,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
@@ -733,7 +737,7 @@ public static class Stage3Renderer
             double pg = _a10 * cr + _a11 * cg + _a12 * cb;
             double pb = _a20 * cr + _a21 * cg + _a22 * cb;
 
-            hueSatMap?.Apply(ref pr, ref pg, ref pb);
+            hueSatMap?.Apply(ref pr, ref pg, ref pb, overrange);
 
             if (toneInProPhoto)
             {
@@ -753,10 +757,26 @@ public static class Stage3Renderer
                 }
 
                 // Look table after exposure and before the tone curve (dng_render.cpp).
-                lookTable?.Apply(ref pr, ref pg, ref pb);
+                lookTable?.Apply(ref pr, ref pg, ref pb, overrange);
 
                 if (toneCurve is not null)
-                    Stage3Renderer.RgbTone(ref pr, ref pg, ref pb, toneCurve);
+                {
+                    if (overrange)
+                    {
+                        // Native DoBaselineRGBToneOverrange: pin, encode, tone in the encoded domain, decode.
+                        double er = HdrEncoding.Encode(System.Math.Max(pr, 0.0));
+                        double eg = HdrEncoding.Encode(System.Math.Max(pg, 0.0));
+                        double eb = HdrEncoding.Encode(System.Math.Max(pb, 0.0));
+                        Stage3Renderer.RgbTone(ref er, ref eg, ref eb, toneCurve);
+                        pr = HdrEncoding.Decode(er);
+                        pg = HdrEncoding.Decode(eg);
+                        pb = HdrEncoding.Decode(eb);
+                    }
+                    else
+                    {
+                        Stage3Renderer.RgbTone(ref pr, ref pg, ref pb, toneCurve);
+                    }
+                }
 
                 or = _b00 * pr + _b01 * pg + _b02 * pb;
                 og = _b10 * pr + _b11 * pg + _b12 * pb;

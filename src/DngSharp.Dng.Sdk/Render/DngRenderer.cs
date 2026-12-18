@@ -49,7 +49,7 @@ public sealed class PreparedNegative
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>
 /// <param name="ColorSpace">Output primaries.</param>
-/// <param name="ToneMapToSdr">Run the HDR→SDR tone map. False keeps linear HDR output.</param>
+/// <param name="ToneMapToSdr">Intent flag for the caller. RenderRgb8 requires true. RenderLinear values do not depend on it.</param>
 /// <param name="ProfileOverride">Replaces the embedded profile for this render only.</param>
 public sealed record RenderSettings(
     OutputColorSpace ColorSpace = OutputColorSpace.Srgb,
@@ -198,6 +198,7 @@ public static class DngRenderer
         var profile = s.ProfileOverride ?? n.Profile;
 
         var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(profile, n.Shared);
+
         // Total baseline exposure: the shared value plus the profile offset
         // (native TotalBaselineExposure).
         double baselineExposure = n.Shared.BaselineExposure + (profile?.BaselineExposureOffset ?? 0.0);
@@ -209,31 +210,25 @@ public static class DngRenderer
             hueSatMap = CameraColorMatrix.ResolveHueSatMap(p, asShotKelvin);
         }
 
-        if (!s.ToneMapToSdr)
-        {
-            // HDR output: exposure scale and the profile tone curve only; values
-            // above 1.0 are kept.
-            var profileCurve = profile?.ToneCurve is { } htc
-                ? (Func<double, double>)(x => HdrToneMapper.EvaluateCurve(x, htc))
-                : null;
-            return Stage3Renderer.Render(n.Stage3, camToXyz, baselineExposure,
-                toneCurve: profileCurve, host: host, colorSpace: s.ColorSpace, hueSatMap: hueSatMap);
-        }
+        // Native supportOverrange: an HDR profile keeps values above 1 through the
+        // exposure ramp and the tone curve (encoded brackets), for any output.
+        bool overrange = profile?.DynamicRange == ProfileDynamicRange.HighDynamicRange;
 
-        // SDR output, native dng_render order: exposure ramp (with shadow
+        // Native dng_render order for every output: exposure ramp (with shadow
         // recovery), negative-exposure darkening, then the tone curve. The tone
         // curve is the profile's ProfileToneCurve if present, otherwise Adobe's
-        // default ACR3 curve (dng_tone_curve_acr3_default).
-        bool supportOverrange = profile?.DynamicRange == ProfileDynamicRange.HighDynamicRange;
+        // default ACR3 curve (dng_tone_curve_acr3_default), or identity for
+        // output-referred files. ToneMapToSdr only decides whether the caller
+        // quantizes to SDR; the rendered values are the same.
         double exposure = baselineExposure;   // user exposure is 0 in this render
         double white = 1.0 / System.Math.Pow(2.0, System.Math.Max(0.0, exposure));
-        // fShadows = 5.0 scaled by ShadowScale (1.0) and Stage3Gain (1.0), in
-        // units of 0.001 (native dng_render::Render). The black point is capped
+        // DefaultBlackRender = None or output-referred files use no shadow ramp
+        // (native fShadows = 0). Otherwise fShadows = 5.0, scaled by ShadowScale
+        // (1.0) and Stage3Gain (1.0), in units of 0.001. The black point is capped
         // below white.
-        // DefaultBlackRender = None turns the shadow ramp off (native fShadows = 0).
         double shadows = n.OutputReferred || profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
         double black = System.Math.Min(shadows * 1.0 * 1.0 * 0.001, 0.99 * white);
-        var ramp = new ExposureRamp(white, black, black, supportOverrange);
+        var ramp = new ExposureRamp(white, black, black, overrange);
         var exposureTone = new ExposureTone(exposure);
 
         // Native: output-referred files start from an identity curve; a profile curve
@@ -253,7 +248,8 @@ public static class DngRenderer
             ramp: ramp,
             exposureTone: exposureTone,
             nativeSdrTone: true,
-            lookTable: profile?.LookTable);
+            lookTable: profile?.LookTable,
+            overrange: overrange);
     }
 
     /// <summary>

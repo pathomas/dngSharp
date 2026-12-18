@@ -5,6 +5,8 @@ using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Pipeline;
 using DngSharp.Dng.Sdk.Render;
 using DngSharp.Dng.Sdk.Tests.TestImages;
+using DngSharp.Dng.Sdk.Imaging;
+using DngSharp.Dng.Sdk.Math;
 
 namespace DngSharp.Dng.Sdk.Tests.Render;
 
@@ -47,36 +49,59 @@ public class NativeToneOrderTests
     }
 
     [Fact]
-    public void Hdr_render_is_unchanged_by_the_native_tone_order()
+    public void Overrange_brackets_with_identity_tone_round_trip()
     {
-        // HDR output keeps the legacy order: the profile curve is applied per channel
-        // after the output matrix, exactly as Stage3Renderer.Render does by default.
-        var pixels = new ushort[32 * 32 * 3];
-        for (int i = 0; i < pixels.Length; i++) pixels[i] = (ushort)(i % 96 * 600);
-        var dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, 32, 32, planes: 3);
+        // Encode, tone (identity), decode must return the input, so overrange with an
+        // identity curve matches the plain native path for in-range pixels.
+        var input = Pixel(0.8, 0.4, 0.2);
+        var identity = (Func<double, double>)(x => x);
+        var plain = Stage3Renderer.Render(input, DngMatrix.Identity3x3(), 0.0, toneCurve: identity, nativeSdrTone: true);
+        var brackets = Stage3Renderer.Render(input, DngMatrix.Identity3x3(), 0.0, toneCurve: identity, overrange: true);
+        var a = Out(plain);
+        var b = Out(brackets);
+        Assert.Equal(a.R, b.R, 4);
+        Assert.Equal(a.G, b.G, 4);
+        Assert.Equal(a.B, b.B, 4);
+    }
 
-        var stream = DngMemoryStream.Wrap(dng);
-        var container = DngContainer.Parse(stream);
-        var registry = new CodecRegistry();
-        registry.Register(new UncompressedDecoder());
-        var prepared = DngRenderer.Prepare(stream, container, registry);
+    [Fact]
+    public void Overrange_keeps_values_above_one()
+    {
+        var input = Pixel(3.0, 3.0, 3.0);
+        var (r, g, b) = Out(Stage3Renderer.Render(input, DngMatrix.Identity3x3(), 0.0, toneCurve: x => x, overrange: true));
+        Assert.True(System.Math.Max(r, System.Math.Max(g, b)) > 1.0);
+    }
 
-        var curve = new[] { (0.0, 0.0), (0.5, 0.8), (1.0, 1.0) };
-        var profile = new DngCameraProfile { ToneCurve = curve };
-        profile.Illuminants.Add(new CalibrationIlluminant
-        {
-            Kelvin = 6500,
-            ColorMatrix = DngSharp.Dng.Sdk.Math.DngMatrix.Matrix3x3(1, 0, 0, 0, 1, 0, 0, 0, 1),
-        });
+    [Fact]
+    public void Hue_sat_map_with_value_axis_round_trips_overrange_values()
+    {
+        // Identity table with two value divisions: the overrange encode/decode must
+        // return a grey of 3.0 unchanged.
+        var data = new float[2 * 2 * 2 * 3];
+        for (int i = 0; i < 8; i++) { data[i * 3] = 0f; data[i * 3 + 1] = 1f; data[i * 3 + 2] = 1f; }
+        var map = new HueSatMap(2, 2, 2, data);
+        double r = 3.0, g = 3.0, b = 3.0;
+        map.Apply(ref r, ref g, ref b, overrange: true);
+        Assert.Equal(3.0, r, 4);
+        Assert.Equal(3.0, g, 4);
+        Assert.Equal(3.0, b, 4);
+    }
 
-        var hdr = DngRenderer.RenderLinear(prepared, new RenderSettings(ToneMapToSdr: false, ProfileOverride: profile));
+    private static SimpleImage Pixel(double r, double g, double b)
+    {
+        var img = new SimpleImage(new DngSharp.Dng.Sdk.Primitives.DngRect(0, 0, 1, 1), 3, DngSharp.Dng.Sdk.Pixels.PixelType.Float32);
+        var tile = img.GetTile(img.Bounds);
+        var s = tile.AsTypedSpan<float>();
+        s[0] = (float)r;
+        s[1] = (float)g;
+        s[2] = (float)b;
+        img.WriteTile(tile);
+        return img;
+    }
 
-        var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(profile, prepared.Shared);
-        var legacy = Stage3Renderer.Render(prepared.Stage3, camToXyz, prepared.Shared.BaselineExposure,
-            toneCurve: x => HdrToneMapper.EvaluateCurve(x, curve));
-
-        var a = hdr.GetTile(hdr.Bounds).Memory.ToArray();
-        var b = legacy.GetTile(legacy.Bounds).Memory.ToArray();
-        Assert.Equal(b, a);
+    private static (double R, double G, double B) Out(SimpleImage img)
+    {
+        var s = img.GetTile(img.Bounds).AsTypedSpan<float>();
+        return (s[0], s[1], s[2]);
     }
 }
