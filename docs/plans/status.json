@@ -1,14 +1,14 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "bdfe788",
-  "head_subject": "Add native-oracle white balance fixtures (failing)",
-  "commits_on_branch": 45,
-  "updated": "2026-12-18T12:24:19-08:00",
+  "head": "739d6d4",
+  "head_subject": "Port native white-point matrix selection (FindXYZtoCamera, NeutralToXY)",
+  "commits_on_branch": 47,
+  "updated": "2026-12-18T12:26:45-08:00",
   "tests": {
     "sdk": {
-      "passed": 754,
-      "failed": 0,
+      "passed": 767,
+      "failed": 2,
       "skipped": 0
     },
     "gpu": {
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "W2: port native white-point matrix selection (in progress)",
+  "current": "W3: camera white and forward-matrix normalisation (in progress)",
   "tasks": [
     {
       "id": "F1",
@@ -296,16 +296,18 @@
       "id": "W2",
       "part": "White point",
       "title": "Port NeutralToXY and FindXYZtoCamera",
-      "status": "in progress",
-      "commits": [],
-      "review": "",
-      "note": ""
+      "status": "done",
+      "commits": [
+        "739d6d4"
+      ],
+      "review": "self-checked; invariant tests; reviewer pending",
+      "note": "FindXYZtoCamera single/dual/triple, NeutralToXY, NormalizeForwardMatrix. Not wired into rendering yet."
     },
     {
       "id": "W3",
       "part": "White point",
       "title": "Camera white and forward-matrix normalisation",
-      "status": "not started",
+      "status": "in progress",
       "commits": [],
       "review": "",
       "note": ""
