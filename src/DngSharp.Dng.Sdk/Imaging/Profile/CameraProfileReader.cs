@@ -54,6 +54,15 @@ public static class CameraProfileReader
         if (ifd.Find(DngTagCode.BaselineExposure) is { } baselineExposure)
             shared.BaselineExposure = ReadScalarSRationalDouble(stream, baselineExposure, bigEndian);
 
+        return ReadProfileTags(stream, ifd, bigEndian);
+    }
+
+    /// <summary>
+    /// Reads the profile tags of an IFD (matrices, tone curve, tables, names). Used for
+    /// embedded profiles and for standalone .dcp files; does not touch shared color state.
+    /// </summary>
+    public static DngCameraProfile? ReadProfileTags(DngStream stream, TiffIfd ifd, bool bigEndian)
+    {
         var profile = new DngCameraProfile
         {
             ToneCurve = ifd.Find(DngTagCode.ProfileToneCurve) is { } toneCurve
@@ -94,6 +103,14 @@ public static class CameraProfileReader
             || (profile.ToneCurve is { Length: > 0 });
 
         return hasProfileData ? profile : null;
+    }
+
+    /// <summary>Reads an ASCII tag, or null when absent. Trailing NUL bytes are removed.</summary>
+    public static string? ReadAsciiTag(DngStream stream, TiffIfd ifd, DngTagCode tag)
+    {
+        if (ifd.Find(tag) is not { } entry) return null;
+        var text = System.Text.Encoding.ASCII.GetString(ReadAllBytes(stream, entry).Span);
+        return text.TrimEnd('\0');
     }
 
     private static CalibrationIlluminant? ReadCalibration(
