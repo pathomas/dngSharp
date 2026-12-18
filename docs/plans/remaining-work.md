@@ -121,3 +121,11 @@ Corrects the previous note. Native's green is warped too, so "green is unwarped"
 - **They are not at the file's tile edges** (tiles 1280 x 1440). Along the top rows they recur every ~506 columns, which matches no tile size in the file.
 - **Likely location**: the WarpRectilinear resample, applied to green with its identity coefficients but still resampled (possibly with a sub-pixel centre offset). Not confirmed.
 - **Next experiment**: evaluate our warp on the green plane with a resample at zero displacement, and check whether that reproduces native's changed values at the 118,396 sites.
+
+### Sample 03 green: warp ruled out; native copies a neighbour at some sites (2026-12-18)
+
+- **The warp is an exact identity for green.** Native's WarpRectilinear coefficients for plane 1 are kr0 = 1 and all other terms 0 (plane 0 has kr0 = 0.9997854, plane 2 has 0.9998828). Our warp at zero displacement leaves green unchanged at every site, so it cannot produce native's 118,396 changed green sites.
+- **A fit of native's changed green to our demosaiced 5x5 neighbourhood is ill-conditioned** (coefficients up to +-4.7) and tells us nothing.
+- **34% of the changed green sites equal a raw sample within 2e-4 somewhere in their 5x5 neighbourhood** (chance would be a few per cent). The most common offset is (-1, -1), then (0, -2), (1, -1), (-2, -2). This points to native using a single neighbour's value for green at these sites, a degenerate bilinear kernel, rather than an average.
+- **Native's bilinear kernel** (dng_mosaic_info.cpp) gives a green site weight 1 on itself, so a site becomes a neighbour copy only if the kernel is built with the wrong phase or an empty map at that site. Not yet confirmed.
+- **Next**: instrument native's bilinear kernel (dng_bilinear_pattern::Calculate and the kernel application) for one changed site, such as (4806, 699), to see which entries it uses. That needs a debug build of the SDK.
