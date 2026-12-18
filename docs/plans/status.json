@@ -1,14 +1,14 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "42ee90a",
-  "head_subject": "Port the ColorMatrix-only path and fix the white-point review findings",
-  "commits_on_branch": 50,
-  "updated": "2026-12-18T12:35:14-08:00",
+  "head": "ef2c8fa",
+  "head_subject": "Default the white point to D55 and address the 42ee90a review",
+  "commits_on_branch": 53,
+  "updated": "2026-12-18T12:40:47-08:00",
   "tests": {
     "sdk": {
-      "passed": 779,
-      "failed": 1,
+      "passed": 787,
+      "failed": 0,
       "skipped": 0
     },
     "gpu": {
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "W4: default D55 and the no-white path (in progress)",
+  "current": "W6: verification and cleanup (in progress)",
   "tasks": [
     {
       "id": "F1",
@@ -300,7 +300,7 @@
       "commits": [
         "739d6d4"
       ],
-      "review": "reviewed (739d6d4): 6 findings; 5 fixed in 42ee90a, 1 nit fixed; CctRobertson vs dng_temperature still unchecked",
+      "review": "reviewed (739d6d4): 6 findings, all fixed in 42ee90a",
       "note": "FindXYZtoCamera single/dual/triple, NeutralToXY, NormalizeForwardMatrix. Not wired into rendering yet."
     },
     {
@@ -308,18 +308,22 @@
       "part": "White point",
       "title": "Camera white and forward-matrix normalisation",
       "status": "done",
-      "commits": [],
-      "review": "self-checked; golden suite green; reviewer pending",
+      "commits": [
+        "4b3f5bb"
+      ],
+      "review": "self-checked; golden green; reviewer pending",
       "note": "Forward-matrix path is native's FM × inv(diag(refCameraWhite)) × inv(AB·CC). Plan corrected: the neutral fixture has no ForwardMatrix, so it is gated on W5."
     },
     {
       "id": "W4",
       "part": "White point",
       "title": "Default D55 and the no-neutral path",
-      "status": "in progress",
-      "commits": [],
-      "review": "",
-      "note": ""
+      "status": "done",
+      "commits": [
+        "ef2c8fa"
+      ],
+      "review": "reviewed via 42ee90a review; fixed in ef2c8fa",
+      "note": "No white tag -> D55 (native). WhiteBalanceFixtureTests pass against native."
     },
     {
       "id": "W5",
@@ -329,17 +333,17 @@
       "commits": [
         "42ee90a"
       ],
-      "review": "self-checked; reviewer pending",
+      "review": "reviewed (42ee90a): 3 important, fixed in ef2c8fa; 1 nit (exception type) fixed",
       "note": "ColorMatrix-only camera-to-PCS with MapWhiteMatrix. Commit also contains the W2 review fixes (illuminant table, signatures, PCS white). Pins re-recorded; see commit message."
     },
     {
       "id": "W6",
       "part": "White point",
       "title": "Full verification and cleanup",
-      "status": "not started",
+      "status": "in progress",
       "commits": [],
       "review": "",
-      "note": ""
+      "note": "Golden per-sample table and bright HDR base re-check pending."
     }
   ],
   "open": [
