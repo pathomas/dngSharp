@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "c66e0d4",
-  "head_subject": "Fix review findings in the gain map and RGB table paths",
-  "commits_on_branch": 42,
-  "updated": "2026-12-18T11:28:26-08:00",
+  "head": "bdfe788",
+  "head_subject": "Add native-oracle white balance fixtures (failing)",
+  "commits_on_branch": 45,
+  "updated": "2026-12-18T12:24:19-08:00",
   "tests": {
     "sdk": {
       "passed": 754,
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "Paused before G8: no sample has semantic masks, so G8 needs a synthetic DNG with mask sub-IFDs first",
+  "current": "W2: port native white-point matrix selection (in progress)",
   "tasks": [
     {
       "id": "F1",
@@ -280,6 +280,62 @@
       "title": "Profile in and out",
       "status": "not started",
       "commits": []
+    },
+    {
+      "id": "W1",
+      "part": "White point",
+      "title": "Native oracle fixtures (failing)",
+      "status": "done",
+      "commits": [
+        "bdfe788"
+      ],
+      "review": "reviewed: no defects; confirmed the native renders used the same identity tone curve",
+      "note": "2 tests fail as expected: column 8 renders 100, native 98 (no tag) and 93 (neutral)"
+    },
+    {
+      "id": "W2",
+      "part": "White point",
+      "title": "Port NeutralToXY and FindXYZtoCamera",
+      "status": "in progress",
+      "commits": [],
+      "review": "",
+      "note": ""
+    },
+    {
+      "id": "W3",
+      "part": "White point",
+      "title": "Camera white and forward-matrix normalisation",
+      "status": "not started",
+      "commits": [],
+      "review": "",
+      "note": ""
+    },
+    {
+      "id": "W4",
+      "part": "White point",
+      "title": "Default D55 and the no-neutral path",
+      "status": "not started",
+      "commits": [],
+      "review": "",
+      "note": ""
+    },
+    {
+      "id": "W5",
+      "part": "White point",
+      "title": "ColorMatrix-only profiles",
+      "status": "not started",
+      "commits": [],
+      "review": "",
+      "note": ""
+    },
+    {
+      "id": "W6",
+      "part": "White point",
+      "title": "Full verification and cleanup",
+      "status": "not started",
+      "commits": [],
+      "review": "",
+      "note": ""
     }
   ],
   "open": [
