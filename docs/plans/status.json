@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "ef2c8fa",
-  "head_subject": "Default the white point to D55 and address the 42ee90a review",
-  "commits_on_branch": 53,
-  "updated": "2026-12-18T12:40:47-08:00",
+  "head": "c4e8c6a",
+  "head_subject": "Update the dashboard after the D55 default and review fixes",
+  "commits_on_branch": 54,
+  "updated": "2026-12-18T12:41:15-08:00",
   "tests": {
     "sdk": {
       "passed": 787,
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "W6: verification and cleanup (in progress)",
+  "current": "Camera white-point plan complete (W1-W6); open items on the dashboard",
   "tasks": [
     {
       "id": "F1",
@@ -340,10 +340,12 @@
       "id": "W6",
       "part": "White point",
       "title": "Full verification and cleanup",
-      "status": "in progress",
-      "commits": [],
+      "status": "done",
+      "commits": [
+        "(this commit)"
+      ],
       "review": "",
-      "note": "Golden per-sample table and bright HDR base re-check pending."
+      "note": "Native bright-base check: 4.08 -> 0.135 mean codes. Golden samples unchanged. Results in the plan."
     }
   ],
   "open": [

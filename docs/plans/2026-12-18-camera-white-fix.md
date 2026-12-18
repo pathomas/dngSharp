@@ -132,3 +132,26 @@
 
 1. Should the D55 default replace 6500 K for untagged files? Native says D55; I recommend yes, since the goal is native parity.
 2. Keep the Kelvin-based HueSatMap interpolation for now (proposed), or port the white-point version too?
+
+## Results (2026-12-18)
+
+**Native checks, all against dng_validate on the same DNG**
+
+| Fixture | Before (legacy) | Now | Notes |
+|---|---|---|---|
+| grey ramp, no white tag | 100 vs 98 at col 8 | within ±1 | `WhiteBalanceFixtureTests`, passes |
+| grey ramp, AsShotNeutral 1,1,1 | 100 vs 93 at col 8 | within ±1 | passes |
+| gradient64 (synthetic) | mean 4.54 codes | mean 0.026, max 1 | re-pinned |
+| circle96 (synthetic) | mean 0.54 codes | exact (0.000) | re-pinned |
+| bright HDR base (values > 1) | mean 4.08, 1122 values > 3 codes | mean 0.135, 173 values > 3 codes | the earlier "overrange" gap was the white-point gain |
+
+**Golden samples (per sample, mean ΔE; unchanged from before this series)**
+05–08 0.013; 09–11 0.000; 14 0.025. 01–03 skipped (large golden); 04 skipped (per-profile map, not read); 12–13 skipped (mean ΔE 1.49, look table and HueSatMap, still open).
+
+**Open**
+- CctRobertson is not yet checked against dng_temperature.
+- In-memory profiles without a WhitePoint use the Planckian point; native always has a white.
+- DCP profiles do not read their own calibration signature.
+- Triple-illuminant weights are only checked for file-read profiles.
+- Big-endian gradient re-pin (gradient_be) is not measured against native.
+- A one-off exit 111 in the parallel golden test; probably the builder race fixed in 3760787, not proven.
