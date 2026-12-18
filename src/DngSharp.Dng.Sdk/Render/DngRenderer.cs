@@ -181,19 +181,8 @@ public static class DngRenderer
                 + $"raw {result.Stage1.Bounds.W}x{result.Stage1.Bounds.H}: resize not supported, mask ignored";
         }
 
-        // Trim transparent fringe: keep the tightest rect that still contains
-        // fully opaque mask pixels, and crop Stage 3 and the mask to it.
-        if (maskImage is { } alignedMask)
-        {
-            var opaqueRect = TransparencyMaskCrop.FindFullyOpaqueRect(alignedMask);
-            if (opaqueRect is { } box && !box.Equals(alignedMask.Bounds))
-            {
-                cropOffsetX += (int)box.L;
-                cropOffsetY += (int)box.T;
-                simpleStage3 = ImageCrop.Crop(simpleStage3, box);
-                maskImage = ImageCrop.Crop(alignedMask, box);
-            }
-        }
+        // No further trim: native renders the full DefaultCropArea (dng_render.cpp srcBounds), and the
+        // mask is composited over it, not used to shrink the image.
         onStep?.Invoke("crop");
 
         return new PreparedNegative
