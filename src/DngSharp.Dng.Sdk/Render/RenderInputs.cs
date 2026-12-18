@@ -21,4 +21,5 @@ public sealed record RenderInputs(
     GainTableMap? GainMap,
     DngSharp.Dng.Sdk.Primitives.DngRect GainArea,
     int GainOffsetX,
-    int GainOffsetY);
+    int GainOffsetY,
+    RgbTableTransform? RgbBackground);

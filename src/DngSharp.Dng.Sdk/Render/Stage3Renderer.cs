@@ -295,6 +295,7 @@ public static class Stage3Renderer
     /// <param name="gainArea">Uncropped Stage 3 bounds the map is positioned over (defaults to this image's bounds).</param>
     /// <param name="gainOffsetX">Offset from this image's columns to the uncropped column (crop origin plus bounds).</param>
     /// <param name="gainOffsetY">Offset from this image's rows to the uncropped row.</param>
+    /// <param name="rgbBackground">Background RGB table (RGBTables entry with no semantic mask), applied after the tone curve on the native path.</param>
     /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
@@ -314,7 +315,8 @@ public static class Stage3Renderer
         GainTableMap? gainMap = null,
         DngRect? gainArea = null,
         int gainOffsetX = 0,
-        int gainOffsetY = 0)
+        int gainOffsetY = 0,
+        RgbTableTransform? rgbBackground = null)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -361,7 +363,7 @@ public static class Stage3Renderer
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
                                                 native, lookTable, overrange,
                                                 gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
-                                                System.Math.Pow(2.0, baselineExposure), host?.MaxTileEdgePixels ?? 256);
+                                                System.Math.Pow(2.0, baselineExposure), rgbBackground, host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
@@ -667,6 +669,7 @@ public static class Stage3Renderer
         int gainOffsetX,
         int gainOffsetY,
         double gainExposure,
+        RgbTableTransform? rgbBackground,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
@@ -796,6 +799,9 @@ public static class Stage3Renderer
                         Stage3Renderer.RgbTone(ref pr, ref pg, ref pb, toneCurve);
                     }
                 }
+
+                // Background RGB table: after the tone curve, before the output matrix (dng_render.cpp).
+                rgbBackground?.Apply(ref pr, ref pg, ref pb, 1.0, overrange);
 
                 or = _b00 * pr + _b01 * pg + _b02 * pb;
                 og = _b10 * pr + _b11 * pg + _b12 * pb;

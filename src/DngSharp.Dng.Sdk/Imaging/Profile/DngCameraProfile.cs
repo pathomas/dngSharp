@@ -83,6 +83,9 @@ public sealed class DngCameraProfile
     /// <summary>The parsed gain table map (ProfileGainTableMap2), or null.</summary>
     public GainTableMap? GainMap => _gainMap;
 
+    /// <summary>The RGB tables (RGBTables tag, DNG 1.6), or null.</summary>
+    public MaskedRgbTables? RgbTables { get; set; }
+
     /// <summary>
     /// Installs a parsed gain table map under the same precedence rule as <see cref="SetGainTable"/>.
     /// </summary>

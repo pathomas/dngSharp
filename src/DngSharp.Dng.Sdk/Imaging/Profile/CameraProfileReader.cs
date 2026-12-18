@@ -72,6 +72,21 @@ public static class CameraProfileReader
 
         if (ifd.Find(DngTagCode.ProfileDynamicRange) is { } dynRange)
             profile.DynamicRange = (ProfileDynamicRange)dynRange.GetScalarUInt(bigEndian);
+        // RGBTables (DNG 1.6). The final tag wins over the draft one. A malformed tag is skipped.
+        var rgbFinal = ifd.Find(DngTagCode.RGBTables);
+        var rgbDraftEntry = ifd.Find(DngTagCode.RGBTablesDraft);
+        var rgbEntry = rgbFinal ?? rgbDraftEntry;
+        if (rgbEntry is not null)
+        {
+            bool draft = rgbFinal is null;
+            try
+            {
+                profile.RgbTables = MaskedRgbTables.Parse(ReadAllBytes(stream, rgbEntry).Span, draft, bigEndian);
+            }
+            catch (DngSharp.Dng.Sdk.Errors.DngException)
+            {
+            }
+        }
         if (ifd.Find(DngTagCode.ProfileGainTableMap2) is { } pgtm2)
         {
             // A malformed map is skipped (as a malformed look table is); the render then has no gain map.

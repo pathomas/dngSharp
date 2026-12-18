@@ -270,7 +270,8 @@ public static class DngRenderer
 
         return new RenderInputs(camToXyz, baselineExposure, hueSatMap, ramp, exposureTone,
             curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred,
-            profile?.GainMap, n.UncroppedBounds, n.CropOffsetX + n.UncroppedBounds.L, n.CropOffsetY + n.UncroppedBounds.T);
+            profile?.GainMap, n.UncroppedBounds, n.CropOffsetX + n.UncroppedBounds.L, n.CropOffsetY + n.UncroppedBounds.T,
+            BackgroundTable(profile));
     }
 
     /// <summary>
@@ -296,7 +297,8 @@ public static class DngRenderer
             gainMap: inp.GainMap,
             gainArea: inp.GainArea,
             gainOffsetX: inp.GainOffsetX,
-            gainOffsetY: inp.GainOffsetY);
+            gainOffsetY: inp.GainOffsetY,
+            rgbBackground: inp.RgbBackground);
     }
 
     /// <summary>
@@ -360,6 +362,13 @@ public static class DngRenderer
         if (container.TopLevelIfds.Count == 0) return false;
         var entry = container.TopLevelIfds[0].Find(DngTagCode.ColorimetricReference);
         return entry is not null && entry.GetScalarUInt(stream.BigEndian) != 0;
+    }
+
+    /// <summary>The background RGB table of a profile (an RGBTables entry with no mask name), or null.</summary>
+    private static RgbTableTransform? BackgroundTable(DngCameraProfile? profile)
+    {
+        var table = profile?.RgbTables?.Tables.FirstOrDefault(t => string.IsNullOrEmpty(t.SemanticName));
+        return table is null ? null : new RgbTableTransform(table);
     }
 
     /// <summary>
