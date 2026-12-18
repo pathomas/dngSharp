@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "d1c4a1a",
-  "head_subject": "Apply the background RGB table in the render (G7)",
-  "commits_on_branch": 39,
-  "updated": "2026-12-18T11:18:09-08:00",
+  "head": "c66e0d4",
+  "head_subject": "Fix review findings in the gain map and RGB table paths",
+  "commits_on_branch": 42,
+  "updated": "2026-12-18T11:28:26-08:00",
   "tests": {
     "sdk": {
-      "passed": 751,
+      "passed": 754,
       "failed": 0,
       "skipped": 0
     },
