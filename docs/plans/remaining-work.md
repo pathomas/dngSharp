@@ -11,7 +11,7 @@ Done since the first report:
 - **In-memory profiles without WhitePoint**: decided, not changed. A bare Kelvin has no standard chromaticity in native either; file-read profiles always get the standard white. The Planckian fallback stays for in-memory profiles only.
 
 Still open from this section:
-- gradient_be (big-endian synthetic) not measured against native.
+- gradient_be (big-endian synthetic): **measured**, mean 0.017, max 1 against native, the same as its little-endian twin (see the byte-order commit).
 
 
 W1–W6 are done. Native checks pass for the two white-balance fixtures and the bright HDR base; golden samples are unchanged. These items are open:
@@ -107,3 +107,7 @@ Remaining candidates: the green interpolation in the demosaic, or the stage-2 li
 - **The warp does not touch green.** Native's WarpRectilinear has identity coefficients for plane 1 (green) and distortion only on red and blue. So native's green is the pure demosaic output.
 - **Our demosaic green is a plain bilinear average** (the four orthogonal greens for a red or blue site). At the worst site, (4806, 699), that gives 0.0680 from native's raw neighbourhood; native's green is 0.0895, and our green is the raw centre sample (0.1345). Neither matches, so native's green kernel is not a plain 4-neighbour average at these sites.
 - **Next step**: port native's dng_bilinear_kernel weights (dng_mosaic_info.cpp: LinearWeight1 and the pattern tables) and compare the green weights for this site's phase.
+
+### gradient_be measured
+
+Big-endian 40 x 24 gradient, against `dng_validate -tif`: mean |diff| 0.017, max 1. Its little-endian twin gives the same result, and the two byte orders produce identical output in both renderers.

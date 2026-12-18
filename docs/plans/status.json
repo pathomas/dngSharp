@@ -1,14 +1,14 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "6070e9e",
-  "head_subject": "Record the sample 03 green-channel diagnosis and correct the Bayer test note",
-  "commits_on_branch": 68,
-  "updated": "2026-12-18T14:25:57-08:00",
+  "head": "2a59a07",
+  "head_subject": "Record the stage 2 and warp checks for sample 03",
+  "commits_on_branch": 71,
+  "updated": "2026-12-18T14:44:13-08:00",
   "tests": {
     "sdk": {
-      "passed": 848,
-      "failed": 2,
+      "passed": 856,
+      "failed": 0,
       "skipped": 0
     },
     "gpu": {
