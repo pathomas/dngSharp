@@ -1,14 +1,14 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "739d6d4",
-  "head_subject": "Port native white-point matrix selection (FindXYZtoCamera, NeutralToXY)",
-  "commits_on_branch": 47,
-  "updated": "2026-12-18T12:26:45-08:00",
+  "head": "42ee90a",
+  "head_subject": "Port the ColorMatrix-only path and fix the white-point review findings",
+  "commits_on_branch": 50,
+  "updated": "2026-12-18T12:35:14-08:00",
   "tests": {
     "sdk": {
-      "passed": 767,
-      "failed": 2,
+      "passed": 779,
+      "failed": 1,
       "skipped": 0
     },
     "gpu": {
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "W5: ColorMatrix-only profiles (needed by the neutral fixture)",
+  "current": "W4: default D55 and the no-white path (in progress)",
   "tasks": [
     {
       "id": "F1",
@@ -300,7 +300,7 @@
       "commits": [
         "739d6d4"
       ],
-      "review": "self-checked; invariant tests; reviewer pending",
+      "review": "reviewed (739d6d4): 6 findings; 5 fixed in 42ee90a, 1 nit fixed; CctRobertson vs dng_temperature still unchecked",
       "note": "FindXYZtoCamera single/dual/triple, NeutralToXY, NormalizeForwardMatrix. Not wired into rendering yet."
     },
     {
@@ -316,7 +316,7 @@
       "id": "W4",
       "part": "White point",
       "title": "Default D55 and the no-neutral path",
-      "status": "not started",
+      "status": "in progress",
       "commits": [],
       "review": "",
       "note": ""
@@ -325,10 +325,12 @@
       "id": "W5",
       "part": "White point",
       "title": "ColorMatrix-only profiles",
-      "status": "not started",
-      "commits": [],
-      "review": "",
-      "note": ""
+      "status": "done",
+      "commits": [
+        "42ee90a"
+      ],
+      "review": "self-checked; reviewer pending",
+      "note": "ColorMatrix-only camera-to-PCS with MapWhiteMatrix. Commit also contains the W2 review fixes (illuminant table, signatures, PCS white). Pins re-recorded; see commit message."
     },
     {
       "id": "W6",
@@ -348,6 +350,10 @@
     "TODO.md not yet updated for completed items",
     "Flaky test: GradientDngTests uses fixed file names",
     "Native check still needed: F4, F5, F7, F9 round trip",
-    "Samples 12-13 at mean dE 1.49: look table (36x8x16) and HueSatMap (90x30) under investigation"
+    "Samples 12-13 at mean dE 1.49: look table (36x8x16) and HueSatMap (90x30) under investigation",
+    "White point: CctRobertson not yet checked against native dng_temperature",
+    "White point: in-memory profiles without WhitePoint use the Planckian point (native always has a white)",
+    "White point: W2 review fixes and W5 share one commit (42ee90a), because they touch the same files",
+    "Flaky: GoldenParallelPipelineTests gradient_1500x1000 exit 111 once in a full run; not reproduced in 4 isolated runs"
   ]
 }
