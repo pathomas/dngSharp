@@ -64,3 +64,12 @@ W1–W6 are done. Native checks pass for the two white-balance fixtures and the 
 3. Samples 12–13 (look table and HueSatMap), since they are the largest measured gap in the golden set.
 4. G8 → G9 → G10 → G11, then the GPU gap for gain map and RGB tables.
 5. T1–T4 last; they depend on the render being settled.
+
+## 4. Full-suite run with golden tests forced on (2026-12-18)
+
+Run with `DNG_GOLDEN_LARGE=1 DNG_GOLDEN_REQUIRED=1` after building libjxl with VS 2026 (`d9db21b`):
+
+- **SDK: 848 passed, 2 failed.** GPU: 36 passed.
+- **Sample 02 (JPEG-XL linear float):** size fixed in `085a26f` (4667 x 7000 now matches native). Colour fails: mean dE 9.5, p99 19.8. The top rows clip out-of-gamut values to 0 where native does not (ours R 1.4 vs native 33 in rows 0-1000; a third of values clipped). This is the same out-of-gamut family as the synthetic bright-band finding. **Top open item.**
+- **Sample 03 (JPEG-XL Bayer):** mean dE 0.527, p99 3.005 against a threshold of 3.0, max 47.9. Marginal miss, not yet investigated.
+- The mask on sample 02 is opaque everywhere (alpha about 1), so it is not the cause.
