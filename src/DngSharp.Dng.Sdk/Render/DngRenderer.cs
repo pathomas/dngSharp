@@ -177,7 +177,7 @@ public static class DngRenderer
         {
             Stage3 = simpleStage3,
             Mask = maskImage,
-            Profile = result.CameraProfile,
+            Profile = WithLegacyGainMap(result.CameraProfile, container, stream),
             Shared = result.Shared,
             Orientation = ReadOrientation(container, stream),
             MaskWarning = maskWarning,
@@ -337,6 +337,38 @@ public static class DngRenderer
         if (container.TopLevelIfds.Count == 0) return false;
         var entry = container.TopLevelIfds[0].Find(DngTagCode.ColorimetricReference);
         return entry is not null && entry.GetScalarUInt(stream.BigEndian) != 0;
+    }
+
+    /// <summary>
+    /// Adds the legacy ProfileGainTableMap (tag 0xCD2D, found in an image IFD) to the profile.
+    /// It has the lowest precedence, so an IFD 0 map set by the reader wins. A file with only
+    /// the legacy map gets an empty profile to carry it. A malformed map is skipped.
+    /// </summary>
+    private static DngCameraProfile? WithLegacyGainMap(DngCameraProfile? profile, DngContainer container, DngStream stream)
+    {
+        var entry = FindTag(container.TopLevelIfds, DngTagCode.ProfileGainTableMap);
+        if (entry is null) return profile;
+        try
+        {
+            var bytes = CameraProfileReader.ReadTagBytes(stream, entry).ToArray();
+            var map = GainTableMap.Parse(bytes, version2: false, bigEndian: stream.BigEndian);
+            profile ??= new DngCameraProfile();
+            profile.SetGainMap(GainTableSource.RawIfdLegacy, map);
+        }
+        catch (DngException)
+        {
+        }
+        return profile;
+    }
+
+    private static TiffIfdEntry? FindTag(IEnumerable<TiffIfd> ifds, DngTagCode tag)
+    {
+        foreach (var ifd in ifds)
+        {
+            if (ifd.Find(tag) is { } found) return found;
+            if (FindTag(ifd.SubIfds, tag) is { } nested) return nested;
+        }
+        return null;
     }
 
     /// <summary>TIFF Orientation (1–8) from IFD 0, or 1 (normal) if absent.</summary>

@@ -78,6 +78,23 @@ public sealed class DngCameraProfile
     /// </summary>
     public GainTableSource GainTableSource => _gainTableSource;
 
+    private GainTableMap? _gainMap;
+
+    /// <summary>The parsed gain table map (ProfileGainTableMap2), or null.</summary>
+    public GainTableMap? GainMap => _gainMap;
+
+    /// <summary>
+    /// Installs a parsed gain table map under the same precedence rule as <see cref="SetGainTable"/>.
+    /// </summary>
+    public void SetGainMap(GainTableSource source, GainTableMap map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        if (source <= _gainTableSource) return;
+        _gainMap = map;
+        _gainTable = null;
+        _gainTableSource = source;
+    }
+
     /// <summary>Read-only handle to the gain table payload (or empty).</summary>
     public ReadOnlySpan<byte> GainTable => _gainTable ?? [];
 

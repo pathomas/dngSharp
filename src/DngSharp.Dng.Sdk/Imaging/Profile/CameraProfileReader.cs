@@ -72,6 +72,18 @@ public static class CameraProfileReader
 
         if (ifd.Find(DngTagCode.ProfileDynamicRange) is { } dynRange)
             profile.DynamicRange = (ProfileDynamicRange)dynRange.GetScalarUInt(bigEndian);
+        if (ifd.Find(DngTagCode.ProfileGainTableMap2) is { } pgtm2)
+        {
+            // A malformed map is skipped (as a malformed look table is); the render then has no gain map.
+            try
+            {
+                var bytes = ReadAllBytes(stream, pgtm2).ToArray();
+                profile.SetGainMap(GainTableSource.Ifd0, GainTableMap.Parse(bytes, version2: true, bigEndian));
+            }
+            catch (DngSharp.Dng.Sdk.Errors.DngException)
+            {
+            }
+        }
         profile.Name = ReadAsciiTag(stream, ifd, DngTagCode.ProfileName) ?? string.Empty;
         profile.CopyrightInfo = ReadAsciiTag(stream, ifd, DngTagCode.ProfileCopyright) ?? string.Empty;
         if (ifd.Find(DngTagCode.BaselineExposureOffset) is { } bexOffset)
@@ -423,6 +435,9 @@ public static class CameraProfileReader
         var values = ReadSRationalDoubles(stream, entry, bigEndian);
         return values.Length > 0 ? values[0] : 0.0;
     }
+
+    /// <summary>The bytes of an entry (inline or out of line), empty when malformed.</summary>
+    public static ReadOnlyMemory<byte> ReadTagBytes(DngStream stream, TiffIfdEntry entry) => ReadAllBytes(stream, entry);
 
     private static ReadOnlyMemory<byte> ReadAllBytes(DngStream stream, TiffIfdEntry entry)
     {
