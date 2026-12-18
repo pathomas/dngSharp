@@ -115,6 +115,45 @@ public static class TagBuilder
             Payload = bytes.ToArray(),
         };
 
+    /// <summary>
+    /// SRATIONAL array with a fixed denominator. Values are rounded to the nearest
+    /// <paramref name="denominator"/>th; the numerator must fit in 32 bits.
+    /// </summary>
+    public static TiffEntryToWrite SRationalArray(DngTagCode tag, ReadOnlySpan<double> values, bool bigEndian, int denominator = 100000)
+    {
+        var bytes = new byte[values.Length * 8];
+        for (int i = 0; i < values.Length; i++)
+        {
+            long num = checked((long)System.Math.Round(values[i] * denominator));
+            if (num < int.MinValue || num > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(values), "Value does not fit an SRATIONAL at this denominator.");
+            var slot = bytes.AsSpan(i * 8, 8);
+            if (bigEndian)
+            {
+                BinaryPrimitives.WriteInt32BigEndian(slot, (int)num);
+                BinaryPrimitives.WriteInt32BigEndian(slot[4..], denominator);
+            }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(slot, (int)num);
+                BinaryPrimitives.WriteInt32LittleEndian(slot[4..], denominator);
+            }
+        }
+        return new TiffEntryToWrite { Tag = tag, Type = TiffDataType.SRational, Count = (uint)values.Length, Payload = bytes };
+    }
+
+    /// <summary>FLOAT (single precision) array.</summary>
+    public static TiffEntryToWrite FloatArray(DngTagCode tag, ReadOnlySpan<float> values, bool bigEndian)
+    {
+        var bytes = new byte[values.Length * 4];
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (bigEndian) BinaryPrimitives.WriteSingleBigEndian(bytes.AsSpan(i * 4), values[i]);
+            else BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4), values[i]);
+        }
+        return new TiffEntryToWrite { Tag = tag, Type = TiffDataType.Float, Count = (uint)values.Length, Payload = bytes };
+    }
+
     public static TiffEntryToWrite Ascii(DngTagCode tag, string s)
     {
         var bytes = Encoding.ASCII.GetBytes(s + "\0");  // NUL-terminated per TIFF
