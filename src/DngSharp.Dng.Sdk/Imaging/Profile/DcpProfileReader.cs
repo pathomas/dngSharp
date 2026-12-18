@@ -44,6 +44,8 @@ public static class DcpProfileReader
 
         profile.Name = CameraProfileReader.ReadAsciiTag(stream, ifd, DngTagCode.ProfileName) ?? string.Empty;
         profile.CopyrightInfo = CameraProfileReader.ReadAsciiTag(stream, ifd, DngTagCode.ProfileCopyright) ?? string.Empty;
+        // Native compares the profile's own signature with the file's camera signature.
+        profile.CalibrationSignature = CameraProfileReader.SignatureOf(CameraProfileReader.ReadAsciiTag(stream, ifd, DngTagCode.ProfileCalibrationSignature));
         return profile;
     }
 }

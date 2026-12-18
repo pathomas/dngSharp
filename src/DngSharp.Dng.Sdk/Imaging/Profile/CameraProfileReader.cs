@@ -65,7 +65,8 @@ public static class CameraProfileReader
         return profile;
     }
 
-    private static DngFingerprint SignatureOf(string? text) =>
+    /// <summary>An ASCII signature as a fingerprint; empty or absent is the default value.</summary>
+    public static DngFingerprint SignatureOf(string? text) =>
         string.IsNullOrEmpty(text) ? default : DngFingerprint.MD5(System.Text.Encoding.ASCII.GetBytes(text));
 
     /// <summary>
