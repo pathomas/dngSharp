@@ -180,6 +180,8 @@ static class Cli
         public DngSharp.Dng.Sdk.Imaging.Profile.DngCameraProfile? ExternalProfile { get; set; }
         public string? JpegOutput { get; set; }
         public string? TifOutput { get; set; }
+        public string? PngOutput { get; set; }
+        public bool SixteenBit { get; set; }
         public string? WebPOutput { get; set; }
         public OutputColorSpace ColorSpace { get; set; } = OutputColorSpace.Srgb;
         public bool HdrMode { get; set; }
@@ -218,6 +220,14 @@ static class Cli
                     if (i + 1 >= args.Length)
                         throw new DngException(DngError.Unknown, "-jpeg requires an output path");
                     opts.JpegOutput = args[++i];
+                    break;
+                case "-png":
+                    if (i + 1 >= args.Length)
+                        throw new DngException(DngError.Unknown, "-png requires an output path");
+                    opts.PngOutput = args[++i];
+                    break;
+                case "-16":
+                    opts.SixteenBit = true;
                     break;
                 case "-tif":
                     if (i + 1 >= args.Length)
@@ -359,6 +369,8 @@ static class Cli
     private static void RenderAndSave(DngStream stream, DngContainer container, Options opts)
     {
         // Validate HDR flag usage.
+        if (opts.SixteenBit && (opts.JpegOutput is not null || opts.WebPOutput is not null || opts.PngOutput is not null))
+            throw new DngException(DngError.Unknown, "-16 applies to -tif only.");
         if (opts.HdrMode && (opts.JpegOutput is not null || opts.TifOutput is not null))
             throw new DngException(DngError.Unknown,
                 "-hdr is not supported with -jpeg/-tif: use -webp -hdr instead.");
@@ -399,18 +411,43 @@ static class Cli
 
         if (opts.TifOutput is { } tifPath)
         {
-            // Same 8-bit sRGB-gamma pixels as -jpeg, stored losslessly as an
-            // uncompressed chunky RGB TIFF (mirrors dng_validate -tif).
             Console.WriteLine("  Writing TIFF ...");
-            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
-            timer.Lap("gamma + quantize");
-            var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
-            rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
-            // Mirror dng_validate -tif: pixels stay unrotated; carry the
-            // source's Orientation tag so viewers display it correctly.
-            StageImageWriter.Write(rgb8, tifPath, prepared.Orientation);
+            if (opts.SixteenBit)
+            {
+                // 16-bit sRGB, same transfer as 8-bit (dng_validate -16).
+                var rgb16 = DngRenderer.Quantize16(linearRgb, prepared.Mask, host);
+                timer.Lap("render 16-bit RGB");
+                var bytes16 = new byte[rgb16.Length * 2];
+                Buffer.BlockCopy(rgb16, 0, bytes16, 0, bytes16.Length);
+                var img16 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16);
+                img16.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16, bytes16));
+                StageImageWriter.Write(img16, tifPath, prepared.Orientation);
+            }
+            else
+            {
+                // Same 8-bit sRGB-gamma pixels as -jpeg, stored losslessly as an
+                // uncompressed chunky RGB TIFF (mirrors dng_validate -tif).
+                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+                timer.Lap("gamma + quantize");
+                var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
+                rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
+                // Mirror dng_validate -tif: pixels stay unrotated; carry the
+                // source's Orientation tag so viewers display it correctly.
+                StageImageWriter.Write(rgb8, tifPath, prepared.Orientation);
+            }
             timer.Lap("TIFF write");
             Console.WriteLine($"  → wrote {new FileInfo(tifPath).Length:N0} bytes to {tifPath}");
+        }
+
+        if (opts.PngOutput is { } pngPath)
+        {
+            Console.WriteLine("  Encoding PNG ...");
+            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host);
+            timer.Lap("gamma + quantize");
+            var pngBytes = PngEncoder.Encode(rgbBytes, w, h);
+            timer.Lap("PNG encode");
+            File.WriteAllBytes(pngPath, pngBytes);
+            Console.WriteLine($"  → wrote {pngBytes.Length:N0} bytes to {pngPath}");
         }
 
         if (opts.WebPOutput is { } webpPath)

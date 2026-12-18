@@ -266,6 +266,34 @@ public static class DngRenderer
     }
 
     /// <summary>
+    /// 16-bit sRGB interleaved RGB (<c>w × h × 3</c>), transparency mask composited against
+    /// white. Requires <see cref="RenderSettings.ToneMapToSdr"/> = true.
+    /// </summary>
+    public static ushort[] RenderRgb16(PreparedNegative n, RenderSettings s, DngHost? host = null)
+    {
+        if (!s.ToneMapToSdr)
+            throw new ArgumentException("RenderRgb16 requires ToneMapToSdr = true.", nameof(s));
+        var linear = RenderLinear(n, s, host);
+        int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
+        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear);
+        MaskCompositor.CompositeAgainstWhite16(rgb, n.Mask, w, h);
+        return rgb;
+    }
+
+    /// <summary>
+    /// 16-bit quantisation of an already-rendered linear image, with the mask composited
+    /// against white. Use this to produce several outputs from one <see cref="RenderLinear"/>.
+    /// </summary>
+    public static ushort[] Quantize16(SimpleImage linear, SimpleImage? mask, DngHost? host = null)
+    {
+        ArgumentNullException.ThrowIfNull(linear);
+        int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
+        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear);
+        MaskCompositor.CompositeAgainstWhite16(rgb, mask, w, h);
+        return rgb;
+    }
+
+    /// <summary>
     /// Gamma-encode and quantize an already-rendered linear image to 8-bit sRGB
     /// interleaved RGB, compositing <paramref name="mask"/> against white.
     /// Use this to produce several outputs from one <see cref="RenderLinear"/>.
