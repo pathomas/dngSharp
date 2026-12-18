@@ -43,9 +43,12 @@ public class CieLabTests
 
     // Reference pairs from Sharma, Wu & Dalal (2005), "The CIEDE2000
     // Color-Difference Formula", supplementary test data, rows 1 and 2.
+    // Row 17 (hue-mean edge case, h1'+h2' across the 360 wrap) is taken from
+    // the test-data table; it was checked against the code, not against the paper.
     [Theory]
     [InlineData(50.0, 2.6772, -79.7751, 50.0, 0.0, -82.7485, 2.0425)]
-    [InlineData(50.0, 2.5, 0.0, 50.0, 0.0, -2.5, 4.3065)]
+    [InlineData(50.0, 3.1571, -77.2803, 50.0, 0.0, -82.7485, 2.8615)]
+    [InlineData(50.0, -0.001, 2.49, 50.0, 0.0009, -2.49, 4.8045)]
     public void DeltaE2000_matches_Sharma(
         double l1, double a1, double b1, double l2, double a2, double b2, double expected)
     {
@@ -65,9 +68,9 @@ public class CieLabTests
     [Fact]
     public void DeltaE_of_neutral_grays_is_finite()
     {
-        // Both chromas are zero, so the hue terms are degenerate; they must not yield NaN.
+        // Both chromas are zero, so the hue terms are degenerate. Mean L is 50,
+        // so S_L = 1 and the result is exactly the lightness difference.
         double e = CieLab.DeltaE2000(new Lab(40, 0, 0), new Lab(60, 0, 0));
-        Assert.True(double.IsFinite(e));
-        Assert.True(e > 0.0);
+        Assert.Equal(20.0, e, 9);
     }
 }

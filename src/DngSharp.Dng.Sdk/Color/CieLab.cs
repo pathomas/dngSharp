@@ -9,7 +9,9 @@ public readonly record struct Lab(double L, double A, double B);
 /// </summary>
 public static class CieLab
 {
-    // sRGB (D65) linear RGB → XYZ matrix (IEC 61966-2-1).
+    // sRGB (D65) linear RGB → XYZ matrix, derived from the sRGB primaries and
+    // D65 white (Lindbloom). White is normalised by the row sums below, so the
+    // exact coefficients only affect color values, not white's L=100 / a=b=0.
     private static readonly double[,] SrgbToXyz =
     {
         { 0.4124564, 0.3575761, 0.1804375 },
