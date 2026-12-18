@@ -1,7 +1,7 @@
 #include "native_cct.h"
 int main() {
     // Forward: kelvin and tint -> xy (native LegacyGetXY).
-    const double kelvins[] = {1667, 2000, 2850, 2856, 3200, 4000, 4150, 5000, 5500, 6500, 7500, 10000, 20000};
+    const double kelvins[] = {1000, 1200, 1500, 1600, 1667, 2000, 2850, 2856, 3200, 4000, 4150, 5000, 5500, 6500, 7500, 10000, 20000};
     const double tints[] = {-20, 0, 20};
     for (double k : kelvins) for (double t : tints) {
         dng_xy_coord xy = LegacyGetXY(k, t);
