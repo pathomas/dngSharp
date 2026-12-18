@@ -34,7 +34,7 @@ W1–W6 are done. Native checks pass for the two white-balance fixtures and the 
 
 **Reviewed, findings open:**
 - F12 (back-end interface, GPU) and F13 (native render diff): reviewed in the `a84bc5a` review. Findings were fixed in `c66e0d4` except the items below.
-- G5 finding (big-endian float RGB-table samples): native reads these in host byte order; we read them in the file's byte order. Left as a deliberate deviation, which needs a decision: match native, or keep the spec-correct behaviour.
+- G5 finding (big-endian float RGB-table samples): **resolved in `a983949`**. Float samples are little-endian in every file, as native reads them (dng_big_table.cpp:4120-4128). Native and ours agree (mean 0.013, max 1) on a big-endian float table. A deliberate deviation from the file's byte order.
 - F13 golden test: a missing golden still reports **Passed** by default. `DNG_GOLDEN_REQUIRED=1` makes it fail, but nothing sets that in CI. Needs a decision on how CI should run it.
 
 **Not started:**

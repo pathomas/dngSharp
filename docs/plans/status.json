@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "048ed59",
-  "head_subject": "Fix the CCT oracle script and cover temperatures below 1667 K",
-  "commits_on_branch": 59,
-  "updated": "2026-12-18T12:54:36-08:00",
+  "head": "a983949",
+  "head_subject": "Read RGB-table float samples little-endian, as native does",
+  "commits_on_branch": 61,
+  "updated": "2026-12-18T13:01:48-08:00",
   "tests": {
     "sdk": {
-      "passed": 855,
+      "passed": 856,
       "failed": 0,
       "skipped": 0
     },
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "Remaining work: out-of-gamut check next; then samples 12-13 and G8-G11",
+  "current": "Next: out-of-gamut clip check; then samples 12-13 and G8-G11",
   "tasks": [
     {
       "id": "F1",
@@ -353,7 +353,6 @@
   "open": [
     "Out-of-gamut: bright saturated colours differ from native (green 140 vs 0 at x=63,y=55); all paths",
     "Remaining work is in docs/plans/remaining-work.md (replaces the earlier open list)",
-    "Decision: big-endian float RGB-table samples (native host order vs spec order)",
     "Decision: golden tests report Passed for a missing golden unless DNG_GOLDEN_REQUIRED=1 is set in CI",
     "G8-G11 (semantic masks, masked compositing, native RGB-table check, write-back) not started",
     "T1-T4 (profile compare tool) not started",
