@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "W3: camera white and forward-matrix normalisation (in progress)",
+  "current": "W5: ColorMatrix-only profiles (needed by the neutral fixture)",
   "tasks": [
     {
       "id": "F1",
@@ -307,10 +307,10 @@
       "id": "W3",
       "part": "White point",
       "title": "Camera white and forward-matrix normalisation",
-      "status": "in progress",
+      "status": "done",
       "commits": [],
-      "review": "",
-      "note": ""
+      "review": "self-checked; golden suite green; reviewer pending",
+      "note": "Forward-matrix path is native's FM × inv(diag(refCameraWhite)) × inv(AB·CC). Plan corrected: the neutral fixture has no ForwardMatrix, so it is gated on W5."
     },
     {
       "id": "W4",

@@ -117,7 +117,7 @@ public static class CameraWhitePoint
         return last;
     }
 
-    private static DngMatrix AnalogBalanceMatrix(DngShared shared) =>
+    public static DngMatrix AnalogBalanceMatrix(DngShared shared) =>
         shared.AnalogBalance is { } ab && ab.Count >= 3
             ? DngMatrix.Diagonal3x3(ab[0], ab[1], ab[2])
             : DngMatrix.Identity3x3();

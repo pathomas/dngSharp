@@ -167,20 +167,17 @@ public static class Stage3Renderer
     }
 
     /// <summary>
-    /// Resolve the active camera→XYZ_D50 matrix from an embedded profile and
-    /// file-level shared metadata. Falls back to identity only when the file
-    /// has no usable profile data.
+    /// Resolve the active camera→XYZ_D50 matrix from an embedded profile and file-level shared metadata.
     ///
-    /// <para>Implements the DNG spec 5.4.2 ForwardMatrix path in full:
-    /// <c>cameraToXYZ_D50 = FM × D × inv(AB × CC)</c>
-    /// where:
-    /// <list type="bullet">
-    ///   <item>FM = interpolated ForwardMatrix (from <see cref="CameraColorMatrix.BuildCameraToXyzD50"/>)</item>
-    ///   <item>D = diag(1/n_r, 1/n_g, 1/n_b) white balance from <see cref="DngShared.AsShotNeutral"/></item>
-    ///   <item>AB = AnalogBalance diagonal (from <see cref="DngShared.AnalogBalance"/>; defaults to identity)</item>
-    ///   <item>CC = CameraCalibration (from the closest calibration illuminant; defaults to identity)</item>
-    /// </list>
-    /// </para>
+    /// <para>Native <c>dng_color_spec</c> with a forward matrix:
+    /// <c>cameraToPCS = FM × inv(diag(refCameraWhite)) × inv(AB × CC)</c>, where
+    /// <c>refCameraWhite = inv(AB × CC) × cameraWhite</c> and
+    /// <c>cameraWhite = ColorMatrix(white) × XYZ(white)</c>, normalised by its largest entry and pinned to [0.001, 1].
+    /// The white point is solved from <see cref="DngShared.AsShotNeutral"/> (native <c>NeutralToXY</c>),
+    /// else taken from <see cref="DngShared.AsShotWhiteXy"/>.</para>
+    ///
+    /// <para>Files with neither white tag, and profiles without a forward matrix, still use the
+    /// legacy path until the following tasks port them.</para>
     /// </summary>
     public static DngMatrix ResolveCameraToXyzD50(DngCameraProfile? profile, DngShared shared)
     {
@@ -189,84 +186,48 @@ public static class Stage3Renderer
         if (profile is null || profile.Illuminants.Count == 0)
             return DngMatrix.Identity3x3();
 
+        var white = SelectCameraWhite(profile, shared);
+        if (white is null)
+            return LegacyForwardMatrix(profile, shared);
+
+        var fi = CameraWhitePoint.FindXyzToCamera(profile, shared, white.Value);
+        if (fi.ForwardMatrix is null)
+            return LegacyForwardMatrix(profile, shared);
+
+        // Camera white at the white point, normalised to max 1 and pinned to [0.001, 1] as native does.
+        var cameraWhite = fi.ColorMatrix * white.Value.ToXyz();
+        double maxWhite = cameraWhite.MaxEntry();
+        var cw = new DngVector(3);
+        for (int i = 0; i < 3; i++)
+            cw[i] = System.Math.Clamp(cameraWhite[i] / maxWhite, 0.001, 1.0);
+
+        var abcc = CameraWhitePoint.AnalogBalanceMatrix(shared) * (fi.CameraCalibration ?? DngMatrix.Identity3x3());
+        var individualToReference = DngMatrix.Invert(abcc);
+        var refCameraWhite = individualToReference * cw;
+
+        return fi.ForwardMatrix * DngMatrix.Invert(refCameraWhite.AsDiagonal()) * individualToReference;
+    }
+
+    /// <summary>
+    /// The white point native uses: the neutral solved to a chromaticity, else AsShotWhiteXY, else null.
+    /// </summary>
+    private static XyCoord? SelectCameraWhite(DngCameraProfile profile, DngShared shared)
+    {
+        if (shared.AsShotNeutral is { } neutral && neutral.Count == 3 && neutral.MaxEntry() > 0.0)
+            return CameraWhitePoint.NeutralToXy(profile, shared, neutral);
+        if (shared.AsShotWhiteXy is { } xy && xy.IsValid)
+            return xy;
+        return null;
+    }
+
+    /// <summary>
+    /// Temporary: the forward matrix at the as-shot Kelvin with no white balance. Replaced when the
+    /// no-white and ColorMatrix-only paths are ported.
+    /// </summary>
+    private static DngMatrix LegacyForwardMatrix(DngCameraProfile profile, DngShared shared)
+    {
         double asShotKelvin = EstimateAsShotKelvin(shared);
-
-        // FM — ForwardMatrix at the as-shot CCT (interpolated between calibration illuminants).
-        var fm = CameraColorMatrix.BuildCameraToXyzD50(profile, asShotKelvin);
-
-        // White balance diagonal: D = diag(1/n_r, 1/n_g, 1/n_b).
-        // Neutral values in (0, 1], max entry = 1.0; reciprocal = per-channel WB gain.
-        //
-        // AsShotNeutral and AsShotWhiteXY are mutually exclusive per spec 6.4;
-        // when only AsShotWhiteXY is present we must derive an equivalent
-        // camera-space neutral by projecting its xy chromaticity back through
-        // the (as-yet-unbalanced) forward matrix — mirroring the inverse of
-        // DngNegative.SolveAsShotNeutralKelvin's forward projection. Skipping
-        // this (returning `fm` unscaled) leaves the raw camera-space channel
-        // imbalance in the output, which for most Bayer sensors manifests as
-        // a strong green cast plus apparent underexposure (green is usually
-        // the strongest raw channel and red/blue are heavily under-scaled).
-        DngVector? neutral = shared.AsShotNeutral;
-        if (neutral is null && shared.AsShotWhiteXy is { } whiteXy)
-        {
-            var xyz = whiteXy.ToXyz();
-            try
-            {
-                var invFm = DngMatrix.Invert(fm);
-                var derived = invFm * xyz;
-                double maxXy = derived.MaxEntry();
-                if (maxXy > 0.0)
-                {
-                    derived.Scale(1.0 / maxXy);
-                    neutral = derived;
-                }
-            }
-            catch
-            {
-                // Degenerate forward matrix — fall through to the "no WB" path below.
-            }
-        }
-
-        if (neutral is not { } resolvedNeutral || resolvedNeutral.Count < 3
-            || resolvedNeutral[0] <= 0 || resolvedNeutral[1] <= 0 || resolvedNeutral[2] <= 0)
-        {
-            return fm; // No neutral available — FM without WB (rare; most DNGs have one or the other).
-        }
-
-        var wbDiag = DngMatrix.Diagonal3x3(
-            1.0 / resolvedNeutral[0],
-            1.0 / resolvedNeutral[1],
-            1.0 / resolvedNeutral[2]);
-
-        // inv(AB × CC): analog balance × camera calibration correction.
-        // Use the calibration illuminant closest to the as-shot CCT.
-        Span<double> kelvins = stackalloc double[profile.Illuminants.Count];
-        for (int i = 0; i < profile.Illuminants.Count; i++)
-            kelvins[i] = profile.Illuminants[i].Kelvin;
-        var (loIdx, _) = ColorSpec.PickIlluminants(asShotKelvin, kelvins);
-        var refIlluminant = profile.Illuminants[loIdx];
-
-        var abCc = DngMatrix.Identity3x3();
-        if (refIlluminant.CameraCalibration is { } cc)
-        {
-            var ab = shared.AnalogBalance is { } abVec && abVec.Count >= 3
-                ? DngMatrix.Diagonal3x3(abVec[0], abVec[1], abVec[2])
-                : DngMatrix.Identity3x3();
-            abCc = ab * cc;
-        }
-
-        DngMatrix invAbCc;
-        try
-        {
-            invAbCc = DngMatrix.Invert(abCc);
-        }
-        catch
-        {
-            invAbCc = DngMatrix.Identity3x3(); // degenerate CC — use identity
-        }
-
-        // Final: FM × D × inv(AB × CC)
-        return fm * wbDiag * invAbCc;
+        return CameraColorMatrix.BuildCameraToXyzD50(profile, asShotKelvin);
     }
 
     // ── Rendering ──────────────────────────────────────────────────────────────

@@ -81,7 +81,7 @@
 
 - [ ] **Step 1: Failing unit test.** For the identity-matrix profile with neutral (1,1,1), `ResolveCameraToXyzD50` must equal the native-derived matrix (record the 9 values from native's fCameraToPCS for that case).
 - [ ] **Step 2: Implement** the native formula. Delete the `wbDiag = diag(1/neutral)` line.
-- [ ] **Step 3: Run `WhiteBalanceFixtureTests` (Task 1) — `wb_neutral_1_1_1` must now pass; `wb_none` still fails (fixed in Task 4).**
+- [ ] **Step 3 (corrected): `wb_neutral_1_1_1` does NOT pass after this task.** Its fixture profile has a ColorMatrix and no ForwardMatrix, so it takes the ColorMatrix-only path, which is Task 5. Task 3 is verified by the golden samples (all carry forward matrices) and needs a forward-matrix fixture for an exact native check; that fixture is added with Task 6.
 - [ ] **Step 4: Run the golden suite and record each sample's mean ΔE before and after.** Expected: real samples unchanged within 0.1; any larger move is a stop-and-investigate, not a re-pin.
 - [ ] **Step 5: Commit** `Normalise forward matrix by the reference camera white (native CameraToPCS)`.
 
