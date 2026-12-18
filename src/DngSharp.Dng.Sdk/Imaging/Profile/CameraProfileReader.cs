@@ -105,7 +105,10 @@ public static class CameraProfileReader
         var forwardMatrix = ReadColorLikeMatrix(stream, ifd.Find(forwardTag), bigEndian);
         var cameraCalibration = ReadSquareMatrix(stream, ifd.Find(calibrationTag), bigEndian);
 
-        if (kelvin is null && colorMatrix is null && forwardMatrix is null && cameraCalibration is null)
+        // An illuminant without a ColorMatrix or ForwardMatrix cannot calibrate
+        // anything (CameraCalibration alone is not enough). Treat it as absent so
+        // the render falls back to the identity transform instead of throwing.
+        if (colorMatrix is null && forwardMatrix is null)
             return null;
 
         double resolvedKelvin = kelvin ?? 5000.0;
