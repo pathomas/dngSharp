@@ -1,14 +1,14 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "a983949",
-  "head_subject": "Read RGB-table float samples little-endian, as native does",
-  "commits_on_branch": 61,
-  "updated": "2026-12-18T13:01:48-08:00",
+  "head": "6070e9e",
+  "head_subject": "Record the sample 03 green-channel diagnosis and correct the Bayer test note",
+  "commits_on_branch": 68,
+  "updated": "2026-12-18T14:25:57-08:00",
   "tests": {
     "sdk": {
-      "passed": 856,
-      "failed": 0,
+      "passed": 848,
+      "failed": 2,
       "skipped": 0
     },
     "gpu": {
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "Next: out-of-gamut clip check; then samples 12-13 and G8-G11",
+  "current": "Sample 03 green channel in stage 3 (sparse, localised); then samples 12-13, G8-G11, compare tool",
   "tasks": [
     {
       "id": "F1",
@@ -351,7 +351,8 @@
     }
   ],
   "open": [
-    "Out-of-gamut: bright saturated colours differ from native (green 140 vs 0 at x=63,y=55); all paths",
+    "Sample 03 (Bayer): stage-3 green differs sparsely (0.05% of samples > 0.01); cause not isolated; candidate OpcodeList3 warp",
+    "Samples 12-13 at mean dE 1.49 (look table and HueSatMap) not diagnosed",
     "Remaining work is in docs/plans/remaining-work.md (replaces the earlier open list)",
     "Decision: golden tests report Passed for a missing golden unless DNG_GOLDEN_REQUIRED=1 is set in CI",
     "G8-G11 (semantic masks, masked compositing, native RGB-table check, write-back) not started",
