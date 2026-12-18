@@ -14,6 +14,17 @@ public sealed class ExposureRamp
     private readonly double _qScale;
     private readonly bool _supportOverrange;
 
+    /// <summary>Ramp slope (1 / (white - black)); 0 when the inputs were degenerate.</summary>
+    public double Slope => _slope;
+    /// <summary>Black point.</summary>
+    public double Black => _black;
+    /// <summary>Rounding radius around the black point.</summary>
+    public double Radius => _radius;
+    /// <summary>Quadratic scale of the rounding segment.</summary>
+    public double QScale => _qScale;
+    /// <summary>True when values above 1 are kept.</summary>
+    public bool SupportOverrange => _supportOverrange;
+
     /// <param name="white">Input value that maps to 1.0.</param>
     /// <param name="black">Input value at the black point (the ramp starts here).</param>
     /// <param name="minBlack">Upper bound source for the rounding radius (native passes black).</param>
@@ -73,6 +84,17 @@ public sealed class ExposureTone
     private readonly double _a;
     private readonly double _b;
     private readonly double _c;
+
+    /// <summary>True when the exposure is non-negative, so the function is the identity.</summary>
+    public bool IsNop => _isNop;
+    /// <summary>Linear segment slope (2^exposure).</summary>
+    public double Slope => _slope;
+    /// <summary>Quadratic coefficient a.</summary>
+    public double A => _a;
+    /// <summary>Quadratic coefficient b.</summary>
+    public double B => _b;
+    /// <summary>Quadratic coefficient c.</summary>
+    public double C => _c;
 
     /// <param name="exposure">Net exposure in stops (baseline plus user exposure).</param>
     public ExposureTone(double exposure)

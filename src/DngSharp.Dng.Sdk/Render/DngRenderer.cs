@@ -190,17 +190,19 @@ public static class DngRenderer
     /// exposure, tone curve and optional HDR→SDR tone map. Returns Float32
     /// linear RGB.
     /// </summary>
-    public static SimpleImage RenderLinear(PreparedNegative n, RenderSettings s, DngHost? host = null)
+    /// <summary>
+    /// The per-render inputs for <paramref name="n"/> under <paramref name="s"/>: camera
+    /// matrix, exposure, ramp, tone curve and tables. Shared by every backend.
+    /// </summary>
+    public static RenderInputs BuildInputs(PreparedNegative n, RenderSettings s)
     {
         ArgumentNullException.ThrowIfNull(n);
         ArgumentNullException.ThrowIfNull(s);
 
         var profile = s.ProfileOverride ?? n.Profile;
-
         var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(profile, n.Shared);
 
-        // Total baseline exposure: the shared value plus the profile offset
-        // (native TotalBaselineExposure).
+        // Total baseline exposure: the shared value plus the profile offset (native TotalBaselineExposure).
         double baselineExposure = n.Shared.BaselineExposure + (profile?.BaselineExposureOffset ?? 0.0);
 
         HueSatMap? hueSatMap = null;
@@ -210,46 +212,68 @@ public static class DngRenderer
             hueSatMap = CameraColorMatrix.ResolveHueSatMap(p, asShotKelvin);
         }
 
-        // Native supportOverrange: an HDR profile keeps values above 1 through the
-        // exposure ramp and the tone curve (encoded brackets), for any output.
+        // Native supportOverrange: an HDR profile keeps values above 1 through the ramp and tone.
         bool overrange = profile?.DynamicRange == ProfileDynamicRange.HighDynamicRange;
 
-        // Native dng_render order for every output: exposure ramp (with shadow
-        // recovery), negative-exposure darkening, then the tone curve. The tone
-        // curve is the profile's ProfileToneCurve if present, otherwise Adobe's
-        // default ACR3 curve (dng_tone_curve_acr3_default), or identity for
-        // output-referred files. ToneMapToSdr only decides whether the caller
-        // quantizes to SDR; the rendered values are the same.
+        // Native exposure ramp with shadow recovery, then negative-exposure darkening.
         double exposure = baselineExposure;   // user exposure is 0 in this render
         double white = 1.0 / System.Math.Pow(2.0, System.Math.Max(0.0, exposure));
-        // DefaultBlackRender = None or output-referred files use no shadow ramp
-        // (native fShadows = 0). Otherwise fShadows = 5.0, scaled by ShadowScale
-        // (1.0) and Stage3Gain (1.0), in units of 0.001. The black point is capped
-        // below white.
+        // Output-referred files and DefaultBlackRender = None use no shadow ramp (native fShadows = 0).
+        // Otherwise fShadows = 5.0, scaled by ShadowScale (1.0) and Stage3Gain (1.0), in units of 0.001.
         double shadows = n.OutputReferred || profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
         double black = System.Math.Min(shadows * 1.0 * 1.0 * 0.001, 0.99 * white);
         var ramp = new ExposureRamp(white, black, black, overrange);
         var exposureTone = new ExposureTone(exposure);
 
-        // Native: output-referred files start from an identity curve; a profile curve
-        // overrides either default.
-        Func<double, double> toneCurve = profile?.ToneCurve is { } tc
-            ? (x => HdrToneMapper.EvaluateCurve(x, tc))
-            : n.OutputReferred ? (x => x) : Acr3DefaultToneCurve.Evaluate;
+        // Tone curve: the profile curve if present; otherwise ACR3 (or identity for output-referred files).
+        (double Input, double Output)[] curvePoints;
+        Func<double, double> toneCurve;
+        if (profile?.ToneCurve is { } tc)
+        {
+            curvePoints = tc;
+            toneCurve = x => HdrToneMapper.EvaluateCurve(x, tc);
+        }
+        else if (n.OutputReferred)
+        {
+            curvePoints = [(0.0, 0.0), (1.0, 1.0)];
+            toneCurve = x => x;
+        }
+        else
+        {
+            // ACR3 sampled at its 1025 native nodes; piecewise-linear lookup reproduces it.
+            curvePoints = new (double Input, double Output)[1025];
+            for (int i = 0; i < curvePoints.Length; i++)
+            {
+                double x = i / 1024.0;
+                curvePoints[i] = (x, Acr3DefaultToneCurve.Evaluate(x));
+            }
+            toneCurve = Acr3DefaultToneCurve.Evaluate;
+        }
 
+        return new RenderInputs(camToXyz, baselineExposure, hueSatMap, ramp, exposureTone,
+            curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred);
+    }
+
+    /// <summary>
+    /// The SDR/HDR linear render: <see cref="BuildInputs"/> then the native-order
+    /// pixel pipeline (ramp, exposure tone, tone curve, look table, HSV).
+    /// </summary>
+    public static SimpleImage RenderLinear(PreparedNegative n, RenderSettings s, DngHost? host = null)
+    {
+        var inp = BuildInputs(n, s);
         return Stage3Renderer.Render(
             n.Stage3,
-            camToXyz,
-            baselineExposure,
-            toneCurve: toneCurve,
+            inp.CameraToXyzD50,
+            inp.BaselineExposure,
+            toneCurve: inp.ToneCurve,
             host: host,
             colorSpace: s.ColorSpace,
-            hueSatMap: hueSatMap,
-            ramp: ramp,
-            exposureTone: exposureTone,
+            hueSatMap: inp.HueSatMap,
+            ramp: inp.Ramp,
+            exposureTone: inp.ExposureTone,
             nativeSdrTone: true,
-            lookTable: profile?.LookTable,
-            overrange: overrange);
+            lookTable: inp.LookTable,
+            overrange: inp.Overrange);
     }
 
     /// <summary>

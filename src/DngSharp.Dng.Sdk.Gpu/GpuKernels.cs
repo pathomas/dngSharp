@@ -45,6 +45,17 @@ public struct RenderParams
 
     public int HasHueSatMap;
     public int NativeTone;
+    public int HasRamp;
+    public float RampBlack;
+    public float RampRadius;
+    public float RampQScale;
+    public float RampSlope;
+    public int RampOverrange;
+    public int ToneNop;
+    public float ToneSlope;
+    public float ToneA;
+    public float ToneB;
+    public float ToneC;
     public int HueDivisions;
     public int SatDivisions;
     public int ValDivisions;
@@ -218,13 +229,22 @@ public static class GpuKernels
         if (p.NativeTone != 0)
         {
             // Native SDR order: exposure, the hue-preserving tone on ProPhoto, then the
-            // output matrix. (The exposure ramp is not on the GPU; see RenderToRgb8.)
-            or *= p.ExposureScale;
-            og *= p.ExposureScale;
-            ob *= p.ExposureScale;
+            // output matrix. (Ramp and exposure tone are applied per channel and inside the chain.)
+            if (p.HasRamp != 0)
+            {
+                or = RampGpu(or, p);
+                og = RampGpu(og, p);
+                ob = RampGpu(ob, p);
+            }
+            else
+            {
+                or *= p.ExposureScale;
+                og *= p.ExposureScale;
+                ob *= p.ExposureScale;
+            }
 
             if (curveIn.Length > 0)
-                RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut);
+                RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut, p);
 
             float pr = or, pg = og, pb = ob;
             or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
@@ -263,7 +283,7 @@ public static class GpuKernels
     /// Hue-preserving tone (mirrors <c>Stage3Renderer.RgbTone</c>): the curve is
     /// applied to the max and min channels, the middle channel is interpolated.
     /// </summary>
-    private static void RgbToneGpu(ref float r, ref float g, ref float b, ArrayView<float> cin, ArrayView<float> cout)
+    private static void RgbToneGpu(ref float r, ref float g, ref float b, ArrayView<float> cin, ArrayView<float> cout, RenderParams p)
     {
         if (!(r >= 0f)) r = 0f; if (r > 1f) r = 1f;
         if (!(g >= 0f)) g = 0f; if (g > 1f) g = 1f;
@@ -273,16 +293,48 @@ public static class GpuKernels
         float mn = XMath.Min(r, XMath.Min(g, b));
         if (mx <= mn)
         {
-            float c = EvaluateCurve(mx, cin, cout);
+            float c = ChainGpu(mx, cin, cout, p);
             r = c; g = c; b = c;
             return;
         }
 
-        float tmx = EvaluateCurve(mx, cin, cout);
-        float tmn = EvaluateCurve(mn, cin, cout);
+        float tmx = ChainGpu(mx, cin, cout, p);
+        float tmn = ChainGpu(mn, cin, cout, p);
         r = MapTone(r, mx, mn, tmx, tmn);
         g = MapTone(g, mx, mn, tmx, tmn);
         b = MapTone(b, mx, mn, tmx, tmn);
+    }
+
+    /// <summary>Native dng_render ramp (dng_function_exposure_ramp::Evaluate), per channel.</summary>
+    private static float RampGpu(float x, RenderParams p)
+    {
+        if (x <= p.RampBlack - p.RampRadius) return 0f;
+        if (x >= p.RampBlack + p.RampRadius)
+        {
+            float y = (x - p.RampBlack) * p.RampSlope;
+            if (p.RampOverrange == 0) y = XMath.Min(y, 1f);
+            return y;
+        }
+        float t = x - (p.RampBlack - p.RampRadius);
+        return p.RampQScale * t * t;
+    }
+
+    /// <summary>Native dng_function_exposure_tone (negative exposure darkening).</summary>
+    private static float ExposureToneGpu(float x, RenderParams p)
+    {
+        if (p.ToneNop != 0) return x;
+        return x <= 0.25f ? x * p.ToneSlope : (p.ToneA * x + p.ToneB) * x + p.ToneC;
+    }
+
+    /// <summary>
+    /// Tone chain: exposure tone, clamp to 0..1, then the tone curve (native dng_1d_concatenate).
+    /// </summary>
+    private static float ChainGpu(float x, ArrayView<float> cin, ArrayView<float> cout, RenderParams p)
+    {
+        float y = ExposureToneGpu(x, p);
+        if (!(y >= 0f)) y = 0f;
+        if (y > 1f) y = 1f;
+        return EvaluateCurve(y, cin, cout);
     }
 
     private static float MapTone(float x, float mx, float mn, float tmx, float tmn) =>

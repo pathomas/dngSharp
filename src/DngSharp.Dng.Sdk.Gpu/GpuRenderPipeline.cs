@@ -23,6 +23,8 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// the render step and — mirroring the CPU pipeline — again by the SDR tone-map step.</param>
 /// <param name="ToneMapToSdr">Run the HDR→SDR tone map (false = HDR/linear output).</param>
 /// <param name="NativeSdrTone">Apply the tone curve in native SDR order (ProPhoto, hue-preserving). False keeps the legacy per-channel order that Stage3Renderer uses by default.</param>
+/// <param name="Ramp">Exposure ramp (native dng_function_exposure_ramp); replaces the plain exposure scale when set.</param>
+/// <param name="ExposureTone">Negative-exposure darkening applied inside the tone chain.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
@@ -30,7 +32,9 @@ public sealed record GpuRenderParams(
     HueSatMap? HueSatMap = null,
     (double Input, double Output)[]? ToneCurve = null,
     bool ToneMapToSdr = true,
-    bool NativeSdrTone = false);
+    bool NativeSdrTone = false,
+    ExposureRamp? Ramp = null,
+    ExposureTone? ExposureTone = null);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -336,6 +340,28 @@ public sealed class GpuRenderPipeline : IDisposable
             CropHeight = cropH,
             ExposureScale = (float)System.Math.Pow(2.0, render.BaselineExposure),
         };
+
+        if (render.Ramp is { } ramp)
+        {
+            p.HasRamp = 1;
+            p.RampBlack = (float)ramp.Black;
+            p.RampRadius = (float)ramp.Radius;
+            p.RampQScale = (float)ramp.QScale;
+            p.RampSlope = (float)ramp.Slope;
+            p.RampOverrange = ramp.SupportOverrange ? 1 : 0;
+        }
+        if (render.ExposureTone is { } tone)
+        {
+            p.ToneNop = tone.IsNop ? 1 : 0;
+            p.ToneSlope = (float)tone.Slope;
+            p.ToneA = (float)tone.A;
+            p.ToneB = (float)tone.B;
+            p.ToneC = (float)tone.C;
+        }
+        else
+        {
+            p.ToneNop = 1;
+        }
 
         DngMatrix a, b;
         // Split at ProPhoto whenever a HueSatMap or tone curve is present, so the
