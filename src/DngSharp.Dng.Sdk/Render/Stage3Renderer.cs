@@ -176,26 +176,24 @@ public static class Stage3Renderer
     /// The white point is solved from <see cref="DngShared.AsShotNeutral"/> (native <c>NeutralToXY</c>),
     /// else taken from <see cref="DngShared.AsShotWhiteXy"/>.</para>
     ///
-    /// <para>Files with neither white tag, and profiles without a forward matrix, still use the
-    /// legacy path until the following tasks port them.</para>
+    /// <para>With no white tag the white point is D55, as native uses (dng_render.cpp). Profiles without a
+    /// forward matrix use the ColorMatrix-only camera-to-PCS (native's <c>fPCStoCamera</c> branch).</para>
     /// </summary>
     public static DngMatrix ResolveCameraToXyzD50(DngCameraProfile? profile, DngShared shared)
     {
         ArgumentNullException.ThrowIfNull(shared);
 
-        if (profile is null || profile.Illuminants.Count == 0)
+        if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null))
             return DngMatrix.Identity3x3();
 
         var white = SelectCameraWhite(profile, shared);
-        if (white is null)
-            return LegacyForwardMatrix(profile, shared);
 
-        var fi = CameraWhitePoint.FindXyzToCamera(profile, shared, white.Value);
+        var fi = CameraWhitePoint.FindXyzToCamera(profile, shared, white);
         if (fi.ForwardMatrix is null)
-            return CameraWhitePoint.CameraToPcsFromColorMatrix(fi.ColorMatrix, white.Value);
+            return CameraWhitePoint.CameraToPcsFromColorMatrix(fi.ColorMatrix, white);
 
         // Camera white at the white point, normalised to max 1 and pinned to [0.001, 1] as native does.
-        var cameraWhite = fi.ColorMatrix * white.Value.ToXyz();
+        var cameraWhite = fi.ColorMatrix * white.ToXyz();
         double maxWhite = cameraWhite.MaxEntry();
         var cw = new DngVector(3);
         for (int i = 0; i < 3; i++)
@@ -209,25 +207,16 @@ public static class Stage3Renderer
     }
 
     /// <summary>
-    /// The white point native uses: the neutral solved to a chromaticity, else AsShotWhiteXY, else null.
+    /// The white point native uses (dng_render.cpp): the neutral solved to a chromaticity, else
+    /// AsShotWhiteXY, else D55.
     /// </summary>
-    private static XyCoord? SelectCameraWhite(DngCameraProfile profile, DngShared shared)
+    private static XyCoord SelectCameraWhite(DngCameraProfile profile, DngShared shared)
     {
         if (shared.AsShotNeutral is { } neutral && neutral.Count == 3 && neutral.MaxEntry() > 0.0)
             return CameraWhitePoint.NeutralToXy(profile, shared, neutral);
         if (shared.AsShotWhiteXy is { } xy && xy.IsValid)
             return xy;
-        return null;
-    }
-
-    /// <summary>
-    /// Temporary: the forward matrix at the as-shot Kelvin with no white balance. Replaced when the
-    /// no-white and ColorMatrix-only paths are ported.
-    /// </summary>
-    private static DngMatrix LegacyForwardMatrix(DngCameraProfile profile, DngShared shared)
-    {
-        double asShotKelvin = EstimateAsShotKelvin(shared);
-        return CameraColorMatrix.BuildCameraToXyzD50(profile, asShotKelvin);
+        return XyCoord.D55;
     }
 
     // ── Rendering ──────────────────────────────────────────────────────────────

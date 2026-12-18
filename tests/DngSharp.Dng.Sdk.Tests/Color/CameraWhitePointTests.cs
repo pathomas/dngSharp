@@ -200,4 +200,30 @@ public class CameraWhitePointTests
         AssertClose(Diag(0.8 * 1.1, 1.0, 0.9), CameraWhitePoint.FindXyzToCamera(profile, matching, XyCoord.D65).ColorMatrix, 1e-12);
         AssertClose(cm, CameraWhitePoint.FindXyzToCamera(profile, mismatched, XyCoord.D65).ColorMatrix, 1e-12);
     }
+
+    [Fact]
+    public void Unknown_temperature_uses_the_single_illuminant_model()
+    {
+        var m1 = Diag(0.7, 1.0, 0.6);
+        var profile = new DngCameraProfile();
+        profile.Illuminants.Add(new CalibrationIlluminant { Kelvin = 0, ColorMatrix = m1 });
+        profile.Illuminants.Add(Illuminant(6504, Diag(0.9, 1.0, 1.1)));
+
+        var result = CameraWhitePoint.FindXyzToCamera(profile, new DngShared(), CctRobertson.TemperatureTintToXy(4000, 0));
+
+        AssertClose(m1, result.ColorMatrix, 1e-12);
+    }
+
+    [Fact]
+    public void Equal_temperatures_use_the_first_matrix_only()
+    {
+        var m1 = Diag(0.7, 1.0, 0.6);
+        var profile = new DngCameraProfile();
+        profile.Illuminants.Add(Illuminant(5000, m1));
+        profile.Illuminants.Add(Illuminant(5000, Diag(0.9, 1.0, 1.1)));
+
+        var result = CameraWhitePoint.FindXyzToCamera(profile, new DngShared(), CctRobertson.TemperatureTintToXy(5000, 0));
+
+        AssertClose(m1, result.ColorMatrix, 1e-12);
+    }
 }

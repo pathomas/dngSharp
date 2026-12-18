@@ -38,19 +38,19 @@ public class GoldenParallelPipelineTests
             "b5d7e27575484470e02dada85e3d7fef",
             "87777dbcb9974dd2c429accacf536310",
             "e3abded84adec32555357b2fb71d1ec6",
-            "2b528f0c6e4ba537fa7035da7c805864",
+            "6fcf523d002de57674a571e020bcc366",
         ],
         ["checkerboard_1024"] = [
             "dfec4109a0561d62431f1255d9a07ae4",
             "9d5843b5310b96692fb00db6fe6c17fc",
             "9d5843b5310b96692fb00db6fe6c17fc",
-            "795d990beaeadf96fad4ad183f9d41e2",
+            "91e64ae6bc6e0bd0c241699e794c3839",
         ],
         ["gradient_1500x1000"] = [
             "2811261c7a611cdb0735973e20cc5bb4",
             "55d66fbed1cf1d84dba54dd9003bc737",
             "55d66fbed1cf1d84dba54dd9003bc737",
-            "644ab46b346342252c903de6cd9af853",
+            "b3ef5553ed13f6db9dd3e58b8ec6c5a8",
         ],
     };
 

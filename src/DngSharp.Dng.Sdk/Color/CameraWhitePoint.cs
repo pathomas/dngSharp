@@ -44,33 +44,42 @@ public static class CameraWhitePoint
     /// </summary>
     public static Interpolated FindXyzToCamera(DngCameraProfile profile, DngShared shared, XyCoord white)
     {
-        // Native uses only illuminants that carry a ColorMatrix; a second one without it means the
-        // single-illuminant model.
-        var illuminants = profile.Illuminants.Where(i => i.ColorMatrix is not null).OrderBy(i => i.Kelvin).ToList();
-        if (illuminants.Count == 0)
-            throw new ArgumentException("CameraWhitePoint: profile has no calibration illuminants.", nameof(profile));
+        // Native uses only illuminants that carry a ColorMatrix, in profile order.
+        var all = profile.Illuminants.Where(i => i.ColorMatrix is not null).ToList();
+        if (all.Count == 0)
+            throw new ArgumentException("CameraWhitePoint: profile has no ColorMatrix.", nameof(profile));
 
-        var ab = AnalogBalanceMatrix(shared);
+        // Native's single-illuminant model (dng_color_spec constructor): one illuminant, or two whose
+        // temperature is unknown (<= 0) or equal. Only the first matrix is used.
+        bool dualValid = all.Count == 2 && all[0].Kelvin > 0.0 && all[1].Kelvin > 0.0 && all[0].Kelvin != all[1].Kelvin;
+        List<CalibrationIlluminant> used;
+        if (all.Count == 1 || (all.Count == 2 && !dualValid))
+            used = [all[0]];
+        else
+            used = all.OrderBy(i => i.Kelvin).ToList();
+
         // Native applies CameraCalibration only when the file's signature matches the profile's.
         bool calibrationApplies = shared.CameraCalibrationSignature == profile.CalibrationSignature;
-        var colorMatrices = new DngMatrix[illuminants.Count];
-        var forwardMatrices = new DngMatrix?[illuminants.Count];
-        var calibrations = new DngMatrix[illuminants.Count];
-        for (int i = 0; i < illuminants.Count; i++)
+        var ab = AnalogBalanceMatrix(shared);
+
+        var colorMatrices = new DngMatrix[used.Count];
+        var forwardMatrices = new DngMatrix?[used.Count];
+        var calibrations = new DngMatrix[used.Count];
+        for (int i = 0; i < used.Count; i++)
         {
-            var ill = illuminants[i];
+            var ill = used[i];
             var cc = calibrationApplies && ill.CameraCalibration is { } ccm ? ccm : DngMatrix.Identity3x3();
             calibrations[i] = cc;
-            colorMatrices[i] = ill.ColorMatrix is { } cm ? ab * cc * cm : DngMatrix.Identity3x3();
+            colorMatrices[i] = ab * cc * ill.ColorMatrix!;
             forwardMatrices[i] = ill.ForwardMatrix is { } fm ? NormalizeForward(fm) : null;
         }
 
-        if (illuminants.Count == 1)
+        if (used.Count == 1)
             return new Interpolated(colorMatrices[0], forwardMatrices[0], calibrations[0]);
 
-        if (illuminants.Count == 2)
+        if (used.Count == 2)
         {
-            double t1 = illuminants[0].Kelvin, t2 = illuminants[1].Kelvin;
+            double t1 = used[0].Kelvin, t2 = used[1].Kelvin;
             double temp = CctRobertson.XyToTemperatureTint(white).Kelvin;
             double g = DualWeight(temp, t1, t2);
             return new Interpolated(
@@ -80,7 +89,7 @@ public static class CameraWhitePoint
         }
 
         // Triple: weights from the white point's (1/temperature, tint) position relative to each illuminant.
-        var weights = TripleWeights(white, illuminants);
+        var weights = TripleWeights(white, used);
         var cmSum = new DngMatrix(3, 3);
         var calSum = new DngMatrix(3, 3);
         var fmSum = new DngMatrix(3, 3);

@@ -4,6 +4,7 @@ using DngSharp.Dng.Sdk.Color;
 using DngSharp.Dng.Sdk.Color.Cct;
 using DngSharp.Dng.Sdk.Container;
 using DngSharp.Dng.Sdk.Errors;
+using DngSharp.Dng.Sdk.Hashing;
 using DngSharp.Dng.Sdk.IO;
 using DngSharp.Dng.Sdk.Math;
 using DngSharp.Dng.Sdk.Metadata;
@@ -54,8 +55,18 @@ public static class CameraProfileReader
         if (ifd.Find(DngTagCode.BaselineExposure) is { } baselineExposure)
             shared.BaselineExposure = ReadScalarSRationalDouble(stream, baselineExposure, bigEndian);
 
-        return ReadProfileTags(stream, ifd, bigEndian);
+        // Native compares these ASCII signatures as strings; an MD5 of the string compares the same.
+        shared.CameraCalibrationSignature = SignatureOf(ReadAsciiTag(stream, ifd, DngTagCode.CameraCalibrationSignature));
+        shared.ProfileCalibrationSignature = SignatureOf(ReadAsciiTag(stream, ifd, DngTagCode.ProfileCalibrationSignature));
+
+        var profile = ReadProfileTags(stream, ifd, bigEndian);
+        if (profile is not null)
+            profile.CalibrationSignature = shared.ProfileCalibrationSignature;
+        return profile;
     }
+
+    private static DngFingerprint SignatureOf(string? text) =>
+        string.IsNullOrEmpty(text) ? default : DngFingerprint.MD5(System.Text.Encoding.ASCII.GetBytes(text));
 
     /// <summary>
     /// Reads the profile tags of an IFD (matrices, tone curve, tables, names). Used for
