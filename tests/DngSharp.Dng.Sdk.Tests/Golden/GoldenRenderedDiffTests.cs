@@ -28,12 +28,8 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
     private static readonly Dictionary<string, string> Skip = new()
     {
         ["04_PGTM2_per_profile"] = "per-profile gain table map in ExtraCameraProfiles (not read)",
-        ["05_PGTM2_unsigned8"] = "ProfileGainTableMap2 not applied (G1-G4); measured mean dE 10.78",
-        ["06_PGTM2_unsigned16"] = "ProfileGainTableMap2 not applied (G1-G4); measured mean dE 10.78",
-        ["07_PGTM2_float16"] = "ProfileGainTableMap2 not applied (G1-G4); measured mean dE 10.78",
-        ["08_PGTM2_float32"] = "ProfileGainTableMap2 not applied (G1-G4); measured mean dE 10.78",
-        ["12_ImageStats_WeightedAverage"] = "mean dE 1.49, above the 1.0 threshold; colour-cast gap under investigation",
-        ["13_ImageStats_Several"] = "mean dE 1.49, above the 1.0 threshold; colour-cast gap under investigation",
+        ["12_ImageStats_WeightedAverage"] = "mean dE 1.49 with a look table (36x8x16) and HueSatMap (90x30) in use; under investigation",
+        ["13_ImageStats_Several"] = "mean dE 1.49 with a look table (36x8x16) and HueSatMap (90x30) in use; under investigation",
     };
 
     private const long LargeFileBytes = 50L * 1024 * 1024;

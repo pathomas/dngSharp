@@ -291,6 +291,10 @@ public static class Stage3Renderer
     /// <param name="ramp">Optional exposure ramp (native <c>dng_function_exposure_ramp</c>). When set it replaces the plain <paramref name="baselineExposure"/> scale.</param>
     /// <param name="exposureTone">Optional negative-exposure darkening applied before <paramref name="toneCurve"/> (native <c>dng_function_exposure_tone</c>).</param>
     /// <param name="lookTable">Optional look table (ProfileLookTable), applied on the native path after exposure and before the tone curve.</param>
+    /// <param name="gainMap">Optional profile gain table map, applied on the native path after HSV and before exposure.</param>
+    /// <param name="gainArea">Uncropped Stage 3 bounds the map is positioned over (defaults to this image's bounds).</param>
+    /// <param name="gainOffsetX">Offset from this image's columns to the uncropped column (crop origin plus bounds).</param>
+    /// <param name="gainOffsetY">Offset from this image's rows to the uncropped row.</param>
     /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
@@ -306,7 +310,11 @@ public static class Stage3Renderer
         ExposureTone? exposureTone = null,
         bool nativeSdrTone = false,
         HueSatMap? lookTable = null,
-        bool overrange = false)
+        bool overrange = false,
+        GainTableMap? gainMap = null,
+        DngRect? gainArea = null,
+        int gainOffsetX = 0,
+        int gainOffsetY = 0)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -351,7 +359,9 @@ public static class Stage3Renderer
             var proPhotoToOutput = ProPhotoToOutputSpace(colorSpace);
             var task = new HueSatMapRenderTask(stage3, output, cameraToProPhoto, proPhotoToOutput,
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
-                                                native, lookTable, overrange, host?.MaxTileEdgePixels ?? 256);
+                                                native, lookTable, overrange,
+                                                gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
+                                                System.Math.Pow(2.0, baselineExposure), host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
@@ -652,6 +662,11 @@ public static class Stage3Renderer
         bool toneInProPhoto,
         HueSatMap? lookTable,
         bool overrange,
+        GainTableMap? gainMap,
+        DngRect gainArea,
+        int gainOffsetX,
+        int gainOffsetY,
+        double gainExposure,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
@@ -682,7 +697,7 @@ public static class Stage3Renderer
 
                     for (int k = 0; k < count; k++)
                     {
-                        Transform(rIn[k], gIn[k], bIn[k], out double or, out double og, out double ob);
+                        Transform(rIn[k], gIn[k], bIn[k], tile.L + k + gainOffsetX, row + gainOffsetY, out double or, out double og, out double ob);
                         rOut[k] = (float)or;
                         gOut[k] = (float)og;
                         bOut[k] = (float)ob;
@@ -704,7 +719,7 @@ public static class Stage3Renderer
                     double cg = BinaryPrimitives.ReadSingleLittleEndian(srcBytes.Slice((int)off1, 4));
                     double cb = BinaryPrimitives.ReadSingleLittleEndian(srcBytes.Slice((int)off2, 4));
 
-                    Transform(cr, cg, cb, out double or, out double og, out double ob);
+                    Transform(cr, cg, cb, col + gainOffsetX, row + gainOffsetY, out double or, out double og, out double ob);
 
                     long doff0 = dstTile.OffsetBytes(row, col, 0);
                     long doff1 = dstTile.OffsetBytes(row, col, 1);
@@ -731,13 +746,17 @@ public static class Stage3Renderer
         /// output space → baseline exposure → optional tone curve.
         /// </summary>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void Transform(double cr, double cg, double cb, out double or, out double og, out double ob)
+        private void Transform(double cr, double cg, double cb, int px, int py, out double or, out double og, out double ob)
         {
             double pr = _a00 * cr + _a01 * cg + _a02 * cb;
             double pg = _a10 * cr + _a11 * cg + _a12 * cb;
             double pb = _a20 * cr + _a21 * cg + _a22 * cb;
 
             hueSatMap?.Apply(ref pr, ref pg, ref pb, overrange);
+
+            // Gain table map: after HSV, before exposure (native order). Native-path only.
+            if (toneInProPhoto && gainMap is not null)
+                GainTableMapApplier.Apply(ref pr, ref pg, ref pb, px, py, gainArea, gainExposure, gainMap, overrange);
 
             if (toneInProPhoto)
             {

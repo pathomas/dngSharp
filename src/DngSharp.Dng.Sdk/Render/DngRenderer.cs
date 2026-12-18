@@ -45,6 +45,15 @@ public sealed class PreparedNegative
     /// uses no shadow ramp and an identity default tone curve.
     /// </summary>
     public bool OutputReferred { get; init; }
+
+    /// <summary>Uncropped Stage 3 bounds: the frame the gain table map is positioned over.</summary>
+    public DngRect UncroppedBounds { get; init; }
+
+    /// <summary>Offset of <see cref="Stage3"/>'s origin within <see cref="UncroppedBounds"/> (column).</summary>
+    public int CropOffsetX { get; init; }
+
+    /// <summary>Offset of <see cref="Stage3"/>'s origin within <see cref="UncroppedBounds"/> (row).</summary>
+    public int CropOffsetY { get; init; }
 }
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>
@@ -128,9 +137,13 @@ public static class DngRenderer
         // Crop to the "clean" rendered-image rect. DefaultCropArea is what
         // dng_render.cpp uses; fall back to ActiveArea when absent.
         var renderCrop = result.DefaultCropArea ?? result.ActiveArea;
+        var uncropped = simpleStage3.Bounds;
+        int cropOffsetX = 0, cropOffsetY = 0;
         string? maskWarning = null;
         if (renderCrop is { } cropRect)
         {
+            cropOffsetX += (int)(cropRect.L - simpleStage3.Bounds.L);
+            cropOffsetY += (int)(cropRect.T - simpleStage3.Bounds.T);
             simpleStage3 = ImageCrop.Crop(simpleStage3, cropRect);
 
             // Keep the mask's pixel grid aligned with Stage 3. Only valid when the
@@ -167,6 +180,8 @@ public static class DngRenderer
             var opaqueRect = TransparencyMaskCrop.FindFullyOpaqueRect(alignedMask);
             if (opaqueRect is { } box && !box.Equals(alignedMask.Bounds))
             {
+                cropOffsetX += (int)box.L;
+                cropOffsetY += (int)box.T;
                 simpleStage3 = ImageCrop.Crop(simpleStage3, box);
                 maskImage = ImageCrop.Crop(alignedMask, box);
             }
@@ -182,6 +197,9 @@ public static class DngRenderer
             Orientation = ReadOrientation(container, stream),
             MaskWarning = maskWarning,
             OutputReferred = IsOutputReferred(container, stream),
+            UncroppedBounds = uncropped,
+            CropOffsetX = cropOffsetX,
+            CropOffsetY = cropOffsetY,
         };
     }
 
@@ -251,7 +269,8 @@ public static class DngRenderer
         }
 
         return new RenderInputs(camToXyz, baselineExposure, hueSatMap, ramp, exposureTone,
-            curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred);
+            curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred,
+            profile?.GainMap, n.UncroppedBounds, n.CropOffsetX + n.UncroppedBounds.L, n.CropOffsetY + n.UncroppedBounds.T);
     }
 
     /// <summary>
@@ -273,7 +292,11 @@ public static class DngRenderer
             exposureTone: inp.ExposureTone,
             nativeSdrTone: true,
             lookTable: inp.LookTable,
-            overrange: inp.Overrange);
+            overrange: inp.Overrange,
+            gainMap: inp.GainMap,
+            gainArea: inp.GainArea,
+            gainOffsetX: inp.GainOffsetX,
+            gainOffsetY: inp.GainOffsetY);
     }
 
     /// <summary>

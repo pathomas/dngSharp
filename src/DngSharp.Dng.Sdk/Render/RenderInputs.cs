@@ -1,3 +1,5 @@
+using DngSharp.Dng.Sdk.Imaging.Profile;
+
 namespace DngSharp.Dng.Sdk.Render;
 
 /// <summary>
@@ -15,4 +17,8 @@ public sealed record RenderInputs(
     Func<double, double> ToneCurve,
     HueSatMap? LookTable,
     bool Overrange,
-    bool OutputReferred);
+    bool OutputReferred,
+    GainTableMap? GainMap,
+    DngSharp.Dng.Sdk.Primitives.DngRect GainArea,
+    int GainOffsetX,
+    int GainOffsetY);

@@ -24,6 +24,7 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
         if (profile is null) return true;
         if (profile.DynamicRange == ProfileDynamicRange.HighDynamicRange) return false;
         if (profile.LookTable is not null) return false;
+        if (profile.GainMap is not null) return false;
         if (profile.HueSatMapEncoding != ProfileTableEncoding.Linear) return false;
         return true;
     }
