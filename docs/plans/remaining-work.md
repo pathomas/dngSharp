@@ -2,7 +2,17 @@
 
 Source of truth: the commits on `feature/color-profile-fidelity` (head `d2b26b2`), the two plans in this folder, and `status.json`. Earlier notes on the dashboard were stale; this report replaces them.
 
-## 1. Camera white-point plan: complete, with carried items
+## 1. Camera white-point plan: complete, with carried items (status 2026-12-18, later)
+
+Done since the first report:
+- **CctRobertson vs native dng_temperature**: matches native exactly on 51 temperature/tint inputs (1000–20000 K) and 15 chromaticities (`6001afa`, `048ed59`). Oracle in `tools/cct-oracle`. The low-temperature extension is not ported; it is off by default in native.
+- **DCP calibration signature**: `DcpProfileReader` now reads the profile's own signature (`7ea3981`). Writer still cannot write it back (the profile keeps only the MD5).
+- **Triple-illuminant weights**: checked against native on a three-illuminant DNG. In-gamut columns agree to 0.01 codes, which would not hold if the blended matrix were wrong. The bright columns differ (see section 2, out-of-gamut).
+- **In-memory profiles without WhitePoint**: decided, not changed. A bare Kelvin has no standard chromaticity in native either; file-read profiles always get the standard white. The Planckian fallback stays for in-memory profiles only.
+
+Still open from this section:
+- gradient_be (big-endian synthetic) not measured against native.
+
 
 W1–W6 are done. Native checks pass for the two white-balance fixtures and the bright HDR base; golden samples are unchanged. These items are open:
 
@@ -16,6 +26,9 @@ W1–W6 are done. Native checks pass for the two white-balance fixtures and the 
 | Process: W2 review fixes and W5 share commit `42ee90a` | Done; noted for the record. | none |
 
 ## 2. Combined colour-profile plan
+
+**New finding (out-of-gamut, all paths):** on a synthetic DNG with saturated red, native keeps green at 140 where we clip to 0 (x = 63, y = 55, bright band mean 3.2 codes). The same happens with a single illuminant, so it is not the triple blend. Needs a native check of the ProPhoto-to-output clip before the output matrix.
+
 
 **Done and reviewed:** F1–F11 (each reviewed and fixed), G1–G7.
 

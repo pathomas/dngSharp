@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "d2b26b2",
-  "head_subject": "Record the white-point plan results and close W6",
-  "commits_on_branch": 55,
-  "updated": "2026-12-18T12:45:34-08:00",
+  "head": "048ed59",
+  "head_subject": "Fix the CCT oracle script and cover temperatures below 1667 K",
+  "commits_on_branch": 59,
+  "updated": "2026-12-18T12:54:36-08:00",
   "tests": {
     "sdk": {
-      "passed": 787,
+      "passed": 855,
       "failed": 0,
       "skipped": 0
     },
@@ -17,7 +17,7 @@
       "skipped": 0
     }
   },
-  "current": "Remaining work re-evaluated; next: CctRobertson vs dng_temperature",
+  "current": "Remaining work: out-of-gamut check next; then samples 12-13 and G8-G11",
   "tasks": [
     {
       "id": "F1",
@@ -351,9 +351,8 @@
     }
   ],
   "open": [
+    "Out-of-gamut: bright saturated colours differ from native (green 140 vs 0 at x=63,y=55); all paths",
     "Remaining work is in docs/plans/remaining-work.md (replaces the earlier open list)",
-    "White point: CctRobertson not yet checked against native dng_temperature",
-    "White point: DCP profiles do not read their own calibration signature",
     "Decision: big-endian float RGB-table samples (native host order vs spec order)",
     "Decision: golden tests report Passed for a missing golden unless DNG_GOLDEN_REQUIRED=1 is set in CI",
     "G8-G11 (semantic masks, masked compositing, native RGB-table check, write-back) not started",
