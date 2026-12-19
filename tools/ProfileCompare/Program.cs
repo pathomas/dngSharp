@@ -175,7 +175,11 @@ sealed class Session
 
     public void SetReference(SkiaSharp.SKBitmap bitmap)
     {
-        lock (_gate) _reference = bitmap;
+        lock (_gate)
+        {
+            _reference?.Dispose();
+            _reference = bitmap;
+        }
     }
 
     /// <summary>
@@ -208,12 +212,26 @@ sealed class Session
     private byte[] ReferenceRgb8(int k)
     {
         var full = _reference!;
+        // A reference of another size is stretched to the render size (no aspect check: the user supplies the match).
+        SkiaSharp.SKBitmap? scaled = null;
         if (full.Width != Width || full.Height != Height)
         {
             var info = new SkiaSharp.SKImageInfo(Width, Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Opaque);
-            full = full.Resize(info, SkiaSharp.SKSamplingOptions.Default)
-                ?? throw new InvalidOperationException("reference could not be resized");
+            scaled = full.Resize(info, new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Linear, SkiaSharp.SKMipmapMode.Linear));
+            full = scaled ?? throw new InvalidOperationException("reference could not be resized");
         }
+        try
+        {
+            return SampleGrid(full, k);
+        }
+        finally
+        {
+            scaled?.Dispose();
+        }
+    }
+
+    private byte[] SampleGrid(SkiaSharp.SKBitmap full, int k)
+    {
 
         int w = (Width + k - 1) / k, h = (Height + k - 1) / k;
         var rgb = new byte[w * h * 3];
