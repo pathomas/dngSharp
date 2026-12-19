@@ -25,7 +25,9 @@ namespace DngSharp.Dng.Sdk.Render;
 /// <para>
 /// Masks must be on the render grid. Native resamples a mask that is not (native
 /// <c>ResizeSemanticMasksToMatchStage3</c>); that is not ported yet, so such a table is skipped and
-/// its mask name is listed in <see cref="SkippedMasks"/>.
+/// its mask name is listed in <see cref="SkippedMasks"/>. Known gap: the background weight is computed
+/// from the masks that are on the grid only, so with a skipped mask the background keeps weight that
+/// native would give to the skipped table.
 /// </para>
 /// </summary>
 public sealed class MaskedRgbTablesApplier
@@ -64,8 +66,9 @@ public sealed class MaskedRgbTablesApplier
     /// <param name="tables">The profile's RGB tables.</param>
     /// <param name="masks">The file's semantic masks.</param>
     /// <param name="renderFrame">The grid the masks are on (for example the uncropped Stage 3 bounds).</param>
-    /// <param name="rowOffset">Where the rendered image's row 0 sits in <paramref name="renderFrame"/>.</param>
-    /// <param name="colOffset">Where the rendered image's column 0 sits in <paramref name="renderFrame"/>.</param>
+    /// <param name="rowOffset">Added to the row passed to <see cref="Apply"/>, to get a row in the frame (the
+    /// frame's top is subtracted from the result). Pass -frame.T when <c>Apply</c> is given absolute rows.</param>
+    /// <param name="colOffset">The column counterpart of <paramref name="rowOffset"/>.</param>
     public MaskedRgbTablesApplier(MaskedRgbTables tables, IReadOnlyList<SemanticMask> masks, DngRect renderFrame,
         int rowOffset = 0, int colOffset = 0)
     {
@@ -123,14 +126,19 @@ public sealed class MaskedRgbTablesApplier
     public bool IsNop => _background is null && _masked.Count == 0;
 
     /// <summary>
-    /// Applies the tables to one pixel. <paramref name="row"/> and <paramref name="col"/> are render
-    /// frame coordinates (the same ones as the masks).
+    /// Applies the tables to one pixel. <paramref name="row"/> and <paramref name="col"/> are the
+    /// coordinates the caller has, shifted by the offsets given to the constructor. Throws
+    /// <see cref="ArgumentOutOfRangeException"/> when the shifted pixel lies outside the mask grid.
     /// </summary>
     public void Apply(ref double r, ref double g, ref double b, int row, int col, bool overrange)
     {
         if (IsNop) return;
 
-        int index = (row + _rowOffset - (int)_frame.T) * _width + (col + _colOffset - (int)_frame.L);
+        int localRow = row + _rowOffset - (int)_frame.T;
+        int localCol = col + _colOffset - (int)_frame.L;
+        if ((uint)localRow >= (uint)_frame.H || (uint)localCol >= (uint)_frame.W)
+            throw new ArgumentOutOfRangeException(nameof(row), $"pixel ({row},{col}) is outside the mask grid {_frame}");
+        int index = localRow * _width + localCol;
 
         if (_sequential)
         {
@@ -177,8 +185,13 @@ public sealed class MaskedRgbTablesApplier
         b = sb * norm;
     }
 
+    /// <summary>
+    /// A mask is on the grid when its pixel size matches the frame. Its <see cref="SemanticMask.Origin"/>
+    /// is not used: native's render path resamples a mask to the Stage 3 bounds, and it uses MaskSubArea
+    /// only in proxy conversion (dng_negative.cpp).
+    /// </summary>
     private bool OnGrid(SemanticMask mask) =>
-        mask.Image.Bounds.Equals(_frame);
+        mask.Image.Bounds.W == _frame.W && mask.Image.Bounds.H == _frame.H;
 
     /// <summary>The mask's pixels on the render grid, row-major, clamped to 0..1.</summary>
     private float[] Samples(SemanticMask mask)

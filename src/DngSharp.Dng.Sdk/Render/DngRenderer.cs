@@ -418,8 +418,8 @@ public static class DngRenderer
 
     /// <summary>
     /// The profile's masked RGB tables applied to the render, or null when there are none to apply.
-    /// The masks are on the uncropped frame, as native positions them (the ActiveArea, relative to its origin).
-    /// Render pixels arrive in absolute uncropped coordinates, so the offsets move them to that origin.
+    /// The masks are taken to cover the uncropped frame (the ActiveArea). Stage 3 pixels arrive in absolute
+    /// uncropped coordinates, so the offsets move them to the frame's origin. The mask origin is not used.
     /// </summary>
     private static MaskedRgbTablesApplier? MaskedTables(DngCameraProfile? profile, PreparedNegative n)
     {
