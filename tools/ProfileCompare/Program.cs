@@ -15,6 +15,8 @@ using System.Collections.Concurrent;
 using DngSharp.Dng.Sdk.Codecs;
 using DngSharp.Dng.Sdk.Codecs.LosslessJpeg;
 using DngSharp.Dng.Sdk.Container;
+using DngSharp.Dng.Sdk.Imaging.Profile;
+using DngSharp.Dng.Sdk.Writer;
 using DngSharp.Dng.Sdk.IO;
 using DngSharp.Dng.Sdk.Jxl;
 using DngSharp.Dng.Sdk.Pipeline;
@@ -41,7 +43,7 @@ app.MapPost("/session", (OpenRequest req) =>
     if (JxlDecoder.IsAvailable) registry.Register(new JxlDecoder());
     var prepared = DngRenderer.Prepare(stream, container, registry);
 
-    var session = new Session(prepared);
+    var session = new Session(prepared) { SourcePath = req.Path };
     sessions[session.Id] = session;
     return Results.Ok(new { id = session.Id, width = session.Width, height = session.Height });
 });
@@ -107,11 +109,61 @@ app.MapPost("/fit/{id}", (string id) =>
     return Results.Ok(new { exposureOffset = result.Value.Offset, meanDeltaE = result.Value.MeanDeltaE });
 });
 
+// Profile in and out (T4). A .dcp is loaded as the profile to tune; the tuned profile is saved as .dcp,
+// the edits as JSON, or a copy of the source DNG with the tuned profile embedded.
+app.MapPost("/profile/{id}/load", (string id, OpenRequest req) =>
+{
+    if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
+    if (string.IsNullOrWhiteSpace(req.Path) || !File.Exists(req.Path))
+        return Results.BadRequest(new { error = ".dcp file not found" });
+    using var stream = DngFileStream.OpenRead(req.Path);
+    var profile = DcpProfileReader.Read(stream);
+    session.LoadBase(profile);
+    return Results.Ok(new { name = profile.Name });
+});
+
+app.MapPost("/export/{id}", (string id, ExportRequest req) =>
+{
+    if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
+    if (string.IsNullOrWhiteSpace(req.Path)) return Results.BadRequest(new { error = "path is required" });
+    var dir = Path.GetDirectoryName(Path.GetFullPath(req.Path));
+    if (dir is null || !Directory.Exists(dir)) return Results.BadRequest(new { error = "folder does not exist" });
+
+    switch (req.Kind)
+    {
+        case "dcp":
+        {
+            var tuned = session.TunedProfile();
+            if (tuned is null) return Results.BadRequest(new { error = "no profile to save" });
+            using var ds = new DngStream(File.Create(req.Path), bigEndian: false);
+            DcpProfileWriter.Write(ds, tuned, bigEndian: false);
+            return Results.Ok(new { saved = req.Path });
+        }
+        case "json":
+            File.WriteAllText(req.Path, System.Text.Json.JsonSerializer.Serialize(new { exposureOffset = session.Edits.ExposureOffset }));
+            return Results.Ok(new { saved = req.Path });
+        case "dng":
+        {
+            var tuned = session.TunedProfile();
+            if (tuned is null || string.IsNullOrEmpty(session.SourcePath)) return Results.BadRequest(new { error = "no DNG to copy" });
+            using var src = DngFileStream.OpenRead(session.SourcePath);
+            var container = DngContainer.Parse(src);
+            using var dest = new DngStream(File.Create(req.Path), container.Header.BigEndian);
+            DngCopier.Copy(src, container, dest, tuned);
+            return Results.Ok(new { saved = req.Path });
+        }
+        default:
+            return Results.BadRequest(new { error = "kind must be dcp, json or dng" });
+    }
+});
+
 app.Run();
 
 sealed record OpenRequest(string Path);
 
 sealed record EditsRequest(double ExposureOffset);
+
+sealed record ExportRequest(string Kind, string Path);
 
 // One open image: the prepared negative, the current edits, and the cached full-resolution renders.
 sealed class Session
@@ -160,12 +212,35 @@ sealed class Session
                     _renders.Remove(stale);
             if (!_renders.TryGetValue(key, out var rgb))
             {
-                var profile = kind == "modified" && Prepared.Profile is { } p ? Edits.Apply(p) : null;
+                var profile = kind == "modified" && BaseProfile is { } p ? Edits.Apply(p) : null;
                 rgb = DngRenderer.RenderRgb8(Negative(k), new RenderSettings(ProfileOverride: profile));
                 _renders[key] = rgb;
             }
             return (rgb, (Width + k - 1) / k, (Height + k - 1) / k);
         }
+    }
+
+    public string SourcePath { get; init; } = string.Empty;
+
+    /// The profile a loaded .dcp provides in place of the file's own (null: the file's profile).
+    private DngCameraProfile? _baseProfile;
+
+    public void LoadBase(DngCameraProfile profile)
+    {
+        lock (_gate)
+        {
+            _baseProfile = profile;
+            _renders.Clear();
+        }
+    }
+
+    /// The profile edits start from: the loaded .dcp, else the file's own profile.
+    public DngCameraProfile? BaseProfile => _baseProfile ?? Prepared.Profile;
+
+    /// The tuned profile: the base with the edits applied. Null when there is no profile.
+    public DngCameraProfile? TunedProfile()
+    {
+        lock (_gate) return BaseProfile is { } b ? Edits.Apply(b) : null;
     }
 
     private SkiaSharp.SKBitmap? _reference;
@@ -191,7 +266,8 @@ sealed class Session
     {
         lock (_gate)
         {
-            if (_reference is null || Prepared.Profile is null) return null;
+            // The fit works on the file's own profile, so it does not run while a .dcp is loaded in its place.
+            if (_reference is null || Prepared.Profile is null || _baseProfile is not null) return null;
 
             var negative = Negative(FitScale);
             var reference = ReferenceRgb8(FitScale);
