@@ -29,11 +29,11 @@ public static class PreviewSubsample
             MaskWarning = n.MaskWarning,
             OutputReferred = n.OutputReferred,
             UncroppedBounds = ScaleRect(n.UncroppedBounds, k),
-            // The renderer adds the two offsets, so only their sum matters: keep the sum at the coarse position of the full sum.
-            CropOffsetX = (n.CropOffsetX + n.Stage3OriginX) / k - n.Stage3OriginX / k,
-            CropOffsetY = (n.CropOffsetY + n.Stage3OriginY) / k - n.Stage3OriginY / k,
-            Stage3OriginX = n.Stage3OriginX / k,
-            Stage3OriginY = n.Stage3OriginY / k,
+            // The renderer uses (offsets sum) - frame origin. Keep that difference at the coarse position of the full one.
+            CropOffsetX = FloorDiv(n.CropOffsetX + n.Stage3OriginX - n.UncroppedBounds.L, k) + FloorDiv(n.UncroppedBounds.L, k) - FloorDiv(n.Stage3OriginX, k),
+            CropOffsetY = FloorDiv(n.CropOffsetY + n.Stage3OriginY - n.UncroppedBounds.T, k) + FloorDiv(n.UncroppedBounds.T, k) - FloorDiv(n.Stage3OriginY, k),
+            Stage3OriginX = FloorDiv(n.Stage3OriginX, k),
+            Stage3OriginY = FloorDiv(n.Stage3OriginY, k),
             SemanticMasks = n.SemanticMasks.Select(m => new SemanticMask
             {
                 Name = m.Name,
@@ -77,5 +77,8 @@ public static class PreviewSubsample
 
     /// <summary>A rectangle on the k-times coarser grid: the origin rounds down; the size rounds up, as the subsampled images do.</summary>
     private static DngRect ScaleRect(DngRect r, int k) =>
-        new(r.T / k, r.L / k, r.T / k + (r.B - r.T + k - 1) / k, r.L / k + (r.R - r.L + k - 1) / k);
+        new(FloorDiv(r.T, k), FloorDiv(r.L, k), FloorDiv(r.T, k) + (r.B - r.T + k - 1) / k, FloorDiv(r.L, k) + (r.R - r.L + k - 1) / k);
+
+    /// <summary>Integer division rounding toward negative infinity (C# division truncates toward zero).</summary>
+    private static int FloorDiv(int a, int k) => a >= 0 ? a / k : -((-a + k - 1) / k);
 }

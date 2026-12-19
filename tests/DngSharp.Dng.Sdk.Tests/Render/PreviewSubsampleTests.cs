@@ -95,6 +95,26 @@ public class PreviewSubsampleTests
     }
 
     [Fact]
+    public void Positions_relative_to_the_frame_origin_are_preserved()
+    {
+        // The renderer computes local = (offsets sum) - frame origin. Full: 0 - 7 = -7 pixels, which on
+        // the 8x grid is -0.875 coarse pixels, so the floor is -1. The preview must give that same local
+        // position, so (its offsets sum) - (its frame origin) must be -1.
+        var prepared = Prepare(SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64));
+        var negative = new PreparedNegative
+        {
+            Stage3 = prepared.Stage3,
+            Shared = prepared.Shared,
+            UncroppedBounds = new DngSharp.Dng.Sdk.Primitives.DngRect(0, 7, 64, 64),
+        };
+
+        var preview = PreviewSubsample.Subsample(negative, 8);
+
+        int local = preview.CropOffsetX + preview.Stage3OriginX - (int)preview.UncroppedBounds.L;
+        Assert.Equal(-1, local);
+    }
+
+    [Fact]
     public void Uncropped_frame_keeps_the_width_of_the_subsampled_masks()
     {
         // The frame spans columns 1..5 (width 4). Subsampled by 2 it spans 2 coarse columns, and a mask
