@@ -1,0 +1,17 @@
+{
+  "name": "profile-compare-electron",
+  "version": "0.1.0",
+  "description": "Profile compare viewer: a local Electron shell around the DNG SDK's NativeAOT library (no server).",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "build-native": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-native.ps1",
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "45.8.2"
+  },
+  "dependencies": {
+    "koffi": "^2.9.0"
+  }
+}
