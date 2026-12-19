@@ -17,6 +17,12 @@ namespace DngSharp.Dng.Sdk.Imaging.Profile;
 /// </summary>
 public sealed class DngCameraProfile
 {
+    /// <summary>
+    /// A copy whose scalar settings can be changed without touching this profile. Lists and tables are
+    /// shared with the original, so change those by replacing them, not by editing them in place.
+    /// </summary>
+    public DngCameraProfile CopyForEdit() => (DngCameraProfile)MemberwiseClone();
+
     public string Name { get; set; } = string.Empty;
     public string CopyrightInfo { get; set; } = string.Empty;
     public DngFingerprint CalibrationSignature { get; set; }
