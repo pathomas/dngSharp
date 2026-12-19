@@ -10,6 +10,10 @@
 
 ### Color-profile remaining items
 
+- `extra-camera-profiles` **[low priority]** — `ExtraCameraProfiles` (0xC6F5) is not read. Sample
+  04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
+  caller that asks for a non-default profile needs this. Add it when such a caller exists.
+
 - `profile-rgb-tables` — Partly done: the parser, the 3D transform and the background table
   are in (G5–G7). Still open: semantic masks (G8), masked compositing (G9), a native check on
   synthetic fixtures (G10), and writing both tags (G11).
