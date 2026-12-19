@@ -38,6 +38,8 @@ These were checked against the repo on 2026-12-18 before writing this plan. The 
 These are not blocking. Each task below proceeds on the recommendation, and the decision is recorded when the user answers.
 
 - **D1. How CI runs the golden tests.** Goldens are local artifacts (not committed, not in CI). `GoldenRenderedDiffTests` reports a missing golden as skipped only when `DNG_GOLDEN_REQUIRED` is unset, and `remaining-work.md` §2 says a missing golden still reports Passed. Recommendation: keep the local-artifact policy, make the missing-golden case report as Skipped, and leave CI unchanged. Task 1 records the choice.
+**Answers (2026-12-18):** D1 as recommended (listed-only discovery, done in Task 1). Trace build approved (VS 2026). D2: skip sample 03 with its measured reason. D3: implement gain map and RGB tables on GPU (Task 11 is in scope). D4: add the CCT low-temperature port as a low-priority TODO; do not port now.
+
 - **D2. Sample 03 if the trace does not settle the rule** (Task 3). Recommendation: keep the 3.0 threshold; if no port is valid after the trace, record sample 03 in `tests/golden/SKIP.md` with the measured reason. Changing the threshold is the user's call.
 - **D3. GPU parity for gain map and RGB tables.** Recommendation: keep declining them on GPU (current behaviour) and document it. Extending the GPU kernel is a separate, larger task.
 - **D4. CctRobertson low-temperature extension.** Native has it off by default. Recommendation: do not port; document that the extended path is not ported.
@@ -195,7 +197,7 @@ Per combined plan G11. `ProfileGainTableMap2` (0xCD40) when the source is not `R
 
 ## Task 11: GPU gain map and RGB tables (only if D3 says extend)
 
-If D3 is "keep declining", skip this task and record that in the report.
+D3 answer: implement. This task is in scope.
 
 **Files:** Modify `src/DngSharp.Dng.Sdk.Gpu/GpuRenderBackend.cs` and the ILGPU kernel; Test `tests/DngSharp.Dng.Sdk.Gpu.Tests/RenderBackendTests.cs`
 

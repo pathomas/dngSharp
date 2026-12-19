@@ -14,9 +14,6 @@
   `y % 256 == 255` (53,632 new mismatches in the last port attempt; native at (5058, 255) is
   0.1922, row 254 is 0.2162, row 256 is 0.1702) and the right and bottom edges. Both are
   unresolved. Part of `docs/plans/2026-12-18-remaining-work-plan.md`, Task 3.
-- `sample-03-trace-build-approval` — The native trace build of `dng_filter_warp::ProcessArea`
-  is assumed to fall under the VS 2026 approval given for libjxl. Confirm with the user before
-  building. If the build needs anything else (an install, a new SDK), stop and ask.
 
 ### Color-profile remaining items
 
@@ -31,8 +28,10 @@
   (0xC6F5), which is not read. Plan Task 5 decides whether it is in scope.
 - `dcp-calibration-signature-writeback` — `DcpProfileWriter` cannot write the calibration
   signature back; `DngCameraProfile` keeps only the MD5. Plan Task 6.
-- `gpu-gain-map-rgb-tables` — The GPU backend declines gain maps and RGB tables. Extending it is
-  decision D3 in the plan.
+- `gpu-gain-map-rgb-tables` — The GPU backend declines gain maps and RGB tables. Decided
+  2026-12-18: implement them on GPU (plan Task 11).
+- `cct-robertson-low-temp` **[low priority]** — `CctRobertson`'s extended low-temperature path
+  is not ported. Native has it off by default. Decided 2026-12-18: add later, not now.
 
 ### Synthetic test-image fixtures (visual-artifact regression suite)
 
