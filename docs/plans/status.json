@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "b7c30ff",
-  "head_subject": "Native check of masked RGB tables on synthetic fixtures (G10)",
-  "commits_on_branch": 96,
-  "updated": "2026-12-18T23:38:49-08:00",
+  "head": "e124c02",
+  "head_subject": "Write both tags: RGBTables in profiles, 1.6 for copies and backward version (G11)",
+  "commits_on_branch": 97,
+  "updated": "2026-12-18T23:44:19-08:00",
   "tests": {
     "sdk": {
-      "passed": 901,
+      "passed": 903,
       "failed": 0,
       "skipped": 0
     },

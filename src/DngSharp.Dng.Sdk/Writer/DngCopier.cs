@@ -29,6 +29,7 @@ public static class DngCopier
         DngTagCode.BaselineExposureOffset, DngTagCode.DefaultBlackRender,
         DngTagCode.ProfileName, DngTagCode.ProfileCopyright,
         DngTagCode.ProfileCalibrationSignature,
+        DngTagCode.RGBTablesDraft,
         DngTagCode.CalibrationIlluminant3, DngTagCode.CameraCalibration3,
         DngTagCode.ColorMatrix3, DngTagCode.ForwardMatrix3,
         DngTagCode.IlluminantData1, DngTagCode.IlluminantData2, DngTagCode.IlluminantData3,

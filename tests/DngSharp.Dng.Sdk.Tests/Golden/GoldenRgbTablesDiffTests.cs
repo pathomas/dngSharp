@@ -76,9 +76,16 @@ public class GoldenRgbTablesDiffTests(ITestOutputHelper output)
         // Guard: the tables must change the render. Without them the render must be clearly different
         // from native, or the thresholds above would pass for a render that ignores the tables.
         var tables = prepared.Profile!.RgbTables;
-        prepared.Profile.RgbTables = null;
-        var without = DngRenderer.RenderRgb8(prepared, new RenderSettings());
-        prepared.Profile.RgbTables = tables;
+        byte[] without;
+        try
+        {
+            prepared.Profile.RgbTables = null;
+            without = DngRenderer.RenderRgb8(prepared, new RenderSettings());
+        }
+        finally
+        {
+            prepared.Profile.RgbTables = tables;
+        }
         double withoutMean = 0;
         for (int i = 0; i < w * h; i++)
         {

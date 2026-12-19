@@ -17,6 +17,9 @@
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
 
+- `dng-backward-version-wiring` — `DngBackwardVersion.Compute` is called from nothing in `src`,
+  and `HasRgbTables`/`HasSemanticMask` are set nowhere. The 1.6 rule holds only in tests. The
+  copier raises the version itself. Wire the rule into the writers, or remove it.
 - `mask-crop-alignment-test` — The plan's G9 crop-alignment test is still open: no test renders
   a cropped image with masks and compares it with the uncropped one. Add it with a DefaultCrop
   fixture.

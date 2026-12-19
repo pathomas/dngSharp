@@ -134,6 +134,22 @@ public class ProfileTablesWriteTests
         Assert.NotNull(StripReader.ReadStage1(stream, container, Registry()).CameraProfile?.RgbTables);
     }
 
+    [Theory]
+    [InlineData(1, 5, 1, 6)]   // just below 1.6: raised
+    [InlineData(1, 6, 1, 6)]   // exactly 1.6: kept
+    public void Copy_with_rgb_tables_sets_the_version_boundary_correctly(byte major, byte minor, byte outMajor, byte outMinor)
+    {
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[64 * 64 * 3], 64, 64, planes: 3,
+            dngVersion: new[] { major, minor, (byte)0, (byte)0 });
+
+        var copy = Copy(dng, Profile(bigEndian: false));
+        using var stream = DngMemoryStream.Wrap(copy);
+        var container = DngContainer.Parse(stream);
+        var bytes = CameraProfileReader.ReadTagBytes(stream, container.TopLevelIfds[0].Find(DngTagCode.DNGVersion)!).Span;
+
+        Assert.Equal(new[] { outMajor, outMinor, (byte)0, (byte)0 }, bytes.ToArray());
+    }
+
     [Fact]
     public void Copy_with_rgb_tables_keeps_a_newer_version()
     {

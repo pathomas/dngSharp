@@ -137,8 +137,10 @@ public sealed class MaskedRgbTables
     /// The final (non-draft) RGBTables layout, as <see cref="Parse"/> reads it: numTables, compositeMethod,
     /// then per table the name, divisions, pixel type, gamma, primaries and gamut codes, and the samples.
     /// Counts follow <paramref name="bigEndian"/>; sample values are little-endian, as native reads them.
-    /// <para>UInt16 tables round-trip exactly. UInt8 samples are written as <c>sample / 257</c>, and Float32
-    /// samples as <c>sample / 65535</c>, which is the inverse of <see cref="Parse"/>.</para>
+    /// <para>UInt16 tables round-trip exactly. UInt8 samples are written as <c>round(sample / 257)</c>, so
+    /// they round-trip only when each sample is a multiple of 257, which is what <see cref="Parse"/>
+    /// produces. Float32 samples are written as <c>sample / 65535</c>, rounded back by <see cref="Parse"/>;
+    /// that is exact only for values that came from a file.</para>
     /// </summary>
     public byte[] ToBytes(bool bigEndian)
     {
