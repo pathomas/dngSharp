@@ -1,113 +1,42 @@
 # TODO.md — DNG SDK .NET 10 Port
 
-> Generated from session todo DB. Last updated: 2026-08-15.
+> Last updated: 2026-12-18.
 > See `PORTING_PLAN.md` for phased plan and `STATUS.md` for current build/test state.
+> Open work is planned in `docs/plans/2026-12-18-remaining-work-plan.md`.
 
 ---
 
 ## ⬜ Pending (ready to start)
 
-### `acr3-default-tone-curve` — Porting native ACR3 default tone curve fallback
+### Gaps in the remaining-work plan (top priority)
 
-Root cause of the left-edge gray band/streak in JPEG renders of `IMG_3356-HDR.dng` (and
-likely other DNGs lacking an embedded `ProfileToneCurve`): native `dng_render.cpp` always
-falls back to `dng_tone_curve_acr3_default` (a verbatim 256-point S-curve table, see
-`dng_sdk_1_7_1/dng_sdk/source/dng_render.cpp` lines 208-484) concatenated with a separate
-shadow-recovery exposure ramp (`fShadows = 5.0`, ~line 2169, applied whenever the negative
-is NOT output-referred — see `dng_render::Render` around line 2186-2198, which only zeroes
-`fShadows`/uses identity for `IsOutputReferred()` negatives). This lifts dim/near-black raw
-regions (e.g. Apple ProRAW optical-black/masked edge columns) to blown-out white, blending
-with surrounding highlights. Our `DngSharp.Dng.Sdk.Render.HdrToneMapper.SCurve` is a much weaker
-hand-authored heuristic and is also incorrectly gated behind `!opts.HdrMode` in
-`Program.cs` (`RenderAndSave`, ~line 439) as if it were HDR-only logic, when native applies
-its default curve unconditionally for any scene-referred DNG regardless of
-`ProfileDynamicRange`.
+- `sample-03-warp-row-edge-rule` — The sample 03 warp trace must also explain the rows where
+  `y % 256 == 255` (53,632 new mismatches in the last port attempt; native at (5058, 255) is
+  0.1922, row 254 is 0.2162, row 256 is 0.1702) and the right and bottom edges. Both are
+  unresolved. Part of `docs/plans/2026-12-18-remaining-work-plan.md`, Task 3.
+- `sample-03-trace-build-approval` — The native trace build of `dng_filter_warp::ProcessArea`
+  is assumed to fall under the VS 2026 approval given for libjxl. Confirm with the user before
+  building. If the build needs anything else (an install, a new SDK), stop and ask.
+- `gradient-dng-fixed-filenames` — `GradientDngTests` writes fixed file names; a known flake
+  source. Use unique temp names per test run.
+- `golden-parallel-exit-111` — `GoldenParallelPipelineTests` exited 111 once. Probably the
+  shared patch-list race fixed in `3760787`; not proven. Reproduce it or confirm the fix.
 
-**Fix plan:**
-1. Port the exact 256-entry `kTable` float array from `dng_tone_curve_acr3_default::Evaluate`
-   (`dng_render.cpp` lines 211-470) into a new C# class (e.g.
-   `DngSharp.Dng.Sdk/Render/Acr3DefaultToneCurve.cs`), replicating the linear-interpolation lookup
-   (`Evaluate`) and inverse (`EvaluateInverse`, ~line 488+) methods.
-2. Port the shadow-recovery ramp/exposure-ramp concatenation logic (`dng_function_exposure_ramp`
-   used in `dng_1d_concatenate totalTone = exposureTone + ToneCurve`, ~line 1058-1061) so
-   `shadows=5.0` behavior matches native when the DNG is scene-referred.
-3. Replace the `SCurve` fallback usage in `Stage3Renderer.Render`/`Program.cs RenderAndSave`/
-   `HdrToneMapper.Apply` with this faithful curve when `result.CameraProfile?.ToneCurve` is
-   null, and remove the `!opts.HdrMode` gating.
-4. Re-render `IMG_3356-HDR.dng` with `-jpeg` and re-run the column-brightness diff analysis
-   against native `dng_validate -tif` output to confirm the left-edge region now renders as
-   clipped white (or at least visually matches native).
-5. Add/adjust a `DngSharp.Dng.Sdk.Tests` unit test asserting `Acr3DefaultToneCurve.Evaluate` matches
-   known native control points, to guard against regression.
-6. Consider whether this should also become the default when no camera profile is present
-   at all (not just missing `ProfileToneCurve` within a present profile).
+### Color-profile remaining items
 
----
-
-### Color-profile fidelity gaps (found 2026-12-18 while scoping the profile-compare tool)
-
-Ordered by how much each one blocks color-profile tuning. Items marked **[tool]** are
-prerequisites of `docs/plans/2026-12-18-color-profile-combined.md`.
-
-**Pipeline plumbing**
-- `render-pipeline-library` **[tool]** — The full DNG → RGB chain exists only as the private
-  `RenderAndSave` in `src/DngSharp.Dng.Validate/Program.cs` (~lines 419-628): read Stage 1,
-  opcode lists 1-3, linearize, demosaic, crop, mask crop, color transform, tone-map, gamma.
-  Extract it into a public SDK API (e.g. `DngSharp.Dng.Sdk.Render.DngRenderer`) split into
-  two halves: `Prepare(stream)` → cropped Stage 3 + profile + shared metadata (slow, done
-  once), and `Render(prepared, profileOverride, options)` → linear RGB / RGB8 (fast, repeatable).
-  `Program.cs` then calls the library. No behaviour change; existing tests must stay green.
-- `render-16bit-output` — Final render can only be written as 8-bit (`-tif`, `-jpeg`,
-  `-webp`). Add 16-bit TIFF output (mirrors `dng_validate -16`) so comparisons against a
-  reference aren't limited by 8-bit quantization. PNG output is also missing.
-- `cpu-gpu-shared-render-interface` — `Stage3Renderer` (CPU) and `GpuRenderPipeline` (ILGPU)
-  take the same inputs but share no interface. Add one so callers can swap back-ends and
-  so a CPU-vs-GPU render diff is a one-liner.
-
-**Profile features not applied at render time**
-- `acr3-default-tone-curve` **[tool]** — see the section above. Until this lands, shadows
-  differ from native on every DNG without a `ProfileToneCurve`, which swamps any
-  profile-induced difference.
-- `profile-look-table` — `ProfileLookTableDims/Data/Encoding` have tag codes
-  (`DngTagCode.cs:287-297`) but are never read or applied (`Stage3Renderer.cs:52`). Most
-  Adobe-authored profiles carry their "look" here, so renders of such profiles are wrong.
-  Port from `dng_render.cpp` (`fLookTable`, applied after exposure, before the tone curve).
-- `profile-huesat-map-encoding` — `ProfileHueSatMapEncoding` / `ProfileLookTableEncoding`
-  (linear vs sRGB-encoded value axis) are not read; maps are always treated as linear.
-- `profile-baseline-exposure-offset` — `BaselineExposureOffset` (0xC7A5) is not read; only
-  `BaselineExposure` is applied.
-- `profile-default-black-render` — `DefaultBlackRender` (0xC7A6) is not read; ties into
-  the shadow ramp in `acr3-default-tone-curve` (`fShadows` is zeroed when it is `None`).
-- `profile-hdr-table-brackets` — the HDR encode/decode brackets around table lookups are
-  omitted (`Stage3Renderer.cs:53`); overlaps `test-hdr-profile-dynamic-range` below.
-- `profile-rgb-tables` — `RGBTables` (0xCD3F, DNG 1.6+) not read or applied.
-- `profile-gain-table-map` — `ProfileGainTableMap` / `ProfileGainTableMap2` have enums
-  (`ProfileEnums.cs`) but no render-time application.
-
-**Profile input / output**
-- `dcp-profile-reader` **[tool]** — Profiles are read only from the DNG's IFD 0
-  (`CameraProfileReader.Read`). Add a reader for standalone `.dcp` files (a TIFF-like
-  container with magic `IIRC`/`MMCR` holding the same profile tags) so an external profile
-  can be applied to any DNG.
-- `dcp-profile-writer` **[tool]** — Write a `DngCameraProfile` out as a `.dcp`, so a tuned
-  profile can be used in other software.
-- `dng-embed-modified-profile` **[tool]** — Confirm the `-dng` round-trip writer emits every
-  profile tag from an in-memory, edited `DngCameraProfile` (not a byte copy of the source
-  tags). Needed to hand an edited profile to native `dng_validate` for a reference render.
-
-**Reference comparison**
-- `golden-artifacts-missing` — `tests/golden/README.md` says goldens are committed, but the
-  directory only holds `README.md`, `SKIP.md` and `capture.ps1`. Either re-capture and
-  commit (or LFS) them, or correct the README and document where they live.
-- `golden-rendered-diff` — `capture.ps1` produces `rendered.tif` from native, but no test
-  reads it; the final render is never compared with the reference. Add a tolerance-based
-  diff (mean / max / 99th-percentile ΔE) per sample, skipping samples that need
-  unimplemented features.
-- `color-diff-metrics` **[tool]** — No ΔE code exists. Add sRGB → Lab conversion and
-  ΔE2000 in the SDK test-support layer; shared by `golden-rendered-diff`,
-  `test-color-checker-chart` and the compare tool.
-
----
+- `profile-rgb-tables` — Partly done: the parser, the 3D transform and the background table
+  are in (G5–G7). Still open: semantic masks (G8), masked compositing (G9), a native check on
+  synthetic fixtures (G10), and writing both tags (G11).
+- `sample-12-13-look-hsm` — Samples 12 and 13 (mean ΔE 1.49) are skipped in the golden tests.
+  Look table (36×8×16) and HueSatMap (90×30) are both in use. Not diagnosed. Plan Task 4.
+- `sample-03-green-warp` — Sample 03 is the only failing golden (p99 3.005 against 3.0). Warp
+  tile-edge copy measured; the exact rule is not yet traced. Plan Task 3.
+- `extra-camera-profiles` — Sample 04 uses a per-profile gain map in `ExtraCameraProfiles`
+  (0xC6F5), which is not read. Plan Task 5 decides whether it is in scope.
+- `dcp-calibration-signature-writeback` — `DcpProfileWriter` cannot write the calibration
+  signature back; `DngCameraProfile` keeps only the MD5. Plan Task 6.
+- `gpu-gain-map-rgb-tables` — The GPU backend declines gain maps and RGB tables. Extending it is
+  decision D3 in the plan.
 
 ### Synthetic test-image fixtures (visual-artifact regression suite)
 
@@ -222,6 +151,23 @@ Skip and document samples requiring unimplemented opcodes.
 | `test-border-crop-margin` | `BorderCropMarginDngTests` — 2000×2000 raw with centered 1600×1600 `ActiveArea`/`DefaultCropArea`; mid-gray "poison" padding must not leak past crop, 4px border measured at all 4 edges |
 | `test-orientation-tags` | `OrientationTagDngTests` — all 9 TIFF `Orientation` values (1-9); locks in current scope (tag not applied — dimensions/pixels identical across all values) |
 | `test-odd-dimensions-tiny-image` | `OddDimensionsTinyImageDngTests` — 1x1, 3x3, 4x4, 7x5, 401x299; exact-dimension + monotonic-gradient assertions |
+| `acr3-default-tone-curve` | Native ACR3 default tone curve and shadow ramp (`Acr3DefaultToneCurve`, `ExposureRamp`); F3 |
+| `color-diff-metrics` | CIE Lab and ΔE2000 (`CieLab`); F1 |
+| `render-pipeline-library` | `DngRenderer.Prepare` / `RenderLinear` / `RenderRgb8`; CLI calls the library; F2 |
+| `profile-baseline-exposure-offset` | `BaselineExposureOffset` (0xC7A5) read and added to `BaselineExposure`; F4 |
+| `profile-default-black-render` | `DefaultBlackRender` (0xC7A6) read; `None` zeroes the shadow ramp; F4 |
+| `profile-huesat-map-encoding` | `HueSatMapEncoding` / `LookTableEncoding` read; sRGB-encoded value axis; F5 |
+| `profile-look-table` | `LookTable` (0xC725/0xC726) read and applied after exposure, before tone; F6 |
+| `profile-hdr-table-brackets` | HDR encode/decode brackets around HueSatMap, look table and tone curve; F7 |
+| `dcp-profile-reader` | `.dcp` reader (`DcpProfileReader`), both byte orders; F8 |
+| `dcp-profile-writer` | `CameraProfileWriter` and `DcpProfileWriter`; F9 |
+| `dng-embed-modified-profile` | `DngCopier` relocates pixel data and replaces profile tags; `-profile` flag; F10 |
+| `render-16bit-output` | 16-bit TIFF (`-16`) and PNG (`-png`) output; F11 |
+| `cpu-gpu-shared-render-interface` | `IRenderBackend` with CPU and GPU backends; GPU declines unsupported renders; F12 |
+| `golden-artifacts-missing` | Goldens are local artifacts; README and `capture.ps1` corrected; F13 |
+| `golden-rendered-diff` | `GoldenRenderedDiffTests` — ΔE2000 mean / p99 per sample; F13 |
+| `profile-gain-table-map` | Gain table map parsed (G1), read (G2), applied in render (G3), matches native on samples 05–08 (G4) |
+| `golden-missing-not-listed` | Samples without a golden or source are not listed; `DNG_GOLDEN_REQUIRED=1` lists all and fails them; a clean checkout gets one "(no goldens present)" case (plan Task 1, this commit) |
 
 ---
 

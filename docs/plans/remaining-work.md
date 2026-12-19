@@ -1,6 +1,8 @@
 # Remaining work (re-evaluated 2026-12-18)
 
-Source of truth: the commits on `feature/color-profile-fidelity` (head `d2b26b2`), the two plans in this folder, and `status.json`. Earlier notes on the dashboard were stale; this report replaces them.
+Source of truth: the commits on `feature/color-profile-fidelity`, the plans in this folder, and `status.json`. Earlier notes on the dashboard were stale; this report replaces them.
+
+**Updated 2026-12-18 (plan Task 1).** Corrections: the native SDK is present (`dng_validate.exe` is built); sample 02 is fixed (`13ee5c1`, see §5), so it is not the top open item; ShadowScale is read; the GPU backend declines gain maps and RGB tables (`CanRender`). The golden discovery change means a missing golden is no longer listed, rather than reported Passed; `DNG_GOLDEN_REQUIRED=1` lists and fails it. The open work is planned in `docs/plans/2026-12-18-remaining-work-plan.md`.
 
 ## 1. Camera white-point plan: complete, with carried items (status 2026-12-18, later)
 

@@ -38,7 +38,7 @@ blocked. Tool Phase 0 in Part 3 is already covered by F1–F3.
 ### Global Constraints
 
 - Target `net10.0`; no new NuGet packages; everything in `DngSharp.Dng.Sdk` stays AOT-safe (no reflection, no dynamic code).
-- Tasks marked **[native]** port from Adobe DNG SDK 1.7.1 source. It must be present at `dng_sdk_1_7_1/` in the repo root (git-ignored, never committed). **It is not on this machine today** — those tasks cannot start until it is. Do not reconstruct native tables or formulas from memory.
+- Tasks marked **[native]** port from Adobe DNG SDK 1.7.1 source. It must be present at `dng_sdk_1_7_1/` in the repo root (git-ignored, never committed). **It is present and `dng_validate.exe` is built** (confirmed 2026-12-18). Do not reconstruct native tables or formulas from memory.
 - Native file references are `dng_sdk_1_7_1/dng_sdk/source/<file>`.
 - Tests: xUnit, in `tests/DngSharp.Dng.Sdk.Tests/<area>/` mirroring the source folder. Run one class with `dotnet test tests/DngSharp.Dng.Sdk.Tests --filter FullyQualifiedName~<ClassName>`; run everything with `dotnet test Dng.slnx`.
 - Every task ends with `dotnet test Dng.slnx` green, the matching `TODO.md` entry moved to the Done table, and one commit.

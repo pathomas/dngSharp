@@ -15,7 +15,8 @@ namespace DngSharp.Dng.Sdk.Tests.Golden;
 /// Compares the managed SDR render with native <c>dng_validate -tif</c> output for each
 /// bundled sample, in CIEDE2000 per pixel. The native renders are not committed: produce
 /// them with <c>dng_validate -tif tests/golden/&lt;sample&gt;/rendered.tif &lt;sample&gt;.dng</c>.
-/// Samples without a golden are skipped. Set <c>DNG_GOLDEN_LARGE=1</c> to include the
+/// Samples without a golden or source are not listed (see <see cref="ListSamples"/>); with
+/// <c>DNG_GOLDEN_REQUIRED=1</c> they fail instead. Set <c>DNG_GOLDEN_LARGE=1</c> to include the
 /// very large JXL and image-stats samples.
 /// </summary>
 public class GoldenRenderedDiffTests(ITestOutputHelper output)
@@ -34,15 +35,36 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
 
     private const long LargeFileBytes = 50L * 1024 * 1024;
 
+    /// <summary>Case used when no sample is listed: xUnit 2 fails a theory with no data, so a clean checkout needs this.</summary>
+    public const string NoSamples = "(no goldens present)";
+
     public static TheoryData<string> Samples()
     {
         var data = new TheoryData<string>();
-        var dir = Path.Combine(RepoRoot, "tests", "golden");
-        if (!Directory.Exists(dir)) return data;
-        foreach (var sub in Directory.GetDirectories(dir).OrderBy(d => d))
-            data.Add(Path.GetFileName(sub));
+        foreach (var sample in ListSamples(RepoRoot, Environment.GetEnvironmentVariable("DNG_GOLDEN_REQUIRED") == "1"))
+            data.Add(sample);
+        if (data.Count == 0) data.Add(NoSamples);
         return data;
     }
+
+    /// <summary>
+    /// Sample folders to run. Without <paramref name="required"/>, only samples whose golden and
+    /// source DNG both exist are listed, so a clean checkout does not report them as Passed. With it,
+    /// every folder is listed and a missing golden fails in the test body.
+    /// </summary>
+    public static IReadOnlyList<string> ListSamples(string root, bool required)
+    {
+        var dir = Path.Combine(root, "tests", "golden");
+        if (!Directory.Exists(dir)) return [];
+        return Directory.GetDirectories(dir).Select(Path.GetFileName).Where(s => s is not null)
+            .Cast<string>()
+            .Where(s => required || (File.Exists(GoldenPath(root, s)) && File.Exists(SourcePath(root, s))))
+            .OrderBy(s => s, StringComparer.Ordinal)
+            .ToList();
+    }
+
+    private static string GoldenPath(string root, string sample) => Path.Combine(root, "tests", "golden", sample, "rendered.tif");
+    private static string SourcePath(string root, string sample) => Path.Combine(root, "dng_sdk_1_7_1", "sample_files", sample + ".dng");
 
     /// <summary>Fails when DNG_GOLDEN_REQUIRED=1, so a missing golden cannot pass silently in a run that needs it.</summary>
     private static void RequireGolden(string sample, string why)
@@ -55,6 +77,12 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
     [MemberData(nameof(Samples))]
     public void Managed_render_is_close_to_native(string sample)
     {
+        if (sample == NoSamples)
+        {
+            output.WriteLine("No golden samples present; nothing compared. Run tests/golden/capture.ps1 to produce them.");
+            return;
+        }
+
         var golden = Path.Combine(RepoRoot, "tests", "golden", sample, "rendered.tif");
         var source = Path.Combine(RepoRoot, "dng_sdk_1_7_1", "sample_files", sample + ".dng");
 
