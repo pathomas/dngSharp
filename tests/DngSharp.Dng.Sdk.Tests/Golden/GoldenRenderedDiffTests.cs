@@ -79,6 +79,7 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
     {
         if (sample == NoSamples)
         {
+            RequireGolden("(all samples)", "no golden samples are present");
             output.WriteLine("No golden samples present; nothing compared. Run tests/golden/capture.ps1 to produce them.");
             return;
         }
