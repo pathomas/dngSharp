@@ -49,7 +49,7 @@ app.MapPost("/session", (OpenRequest req) =>
 app.MapGet("/render/{id}/{kind}", (string id, string kind, int scale = 1) =>
 {
     if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
-    if (scale < 1) return Results.BadRequest(new { error = "scale must be 1 or more" });
+    if (scale < 1 || scale > 64) return Results.BadRequest(new { error = "scale must be from 1 to 64" });
 
     if (kind is not ("original" or "modified")) return Results.NotFound();
 
@@ -84,6 +84,27 @@ app.MapGet("/probe/{id}", (string id, int x, int y) =>
         original = new[] { (int)o[i], o[i + 1], o[i + 2] },
         modified = new[] { (int)m[i], m[i + 1], m[i + 2] },
     });
+});
+
+// Reference image (T2): decoded with SkiaSharp. It is compared at the preview grid when fitting.
+app.MapPost("/reference/{id}", (string id, OpenRequest req) =>
+{
+    if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
+    if (string.IsNullOrWhiteSpace(req.Path) || !File.Exists(req.Path))
+        return Results.BadRequest(new { error = "reference file not found" });
+    var bitmap = SkiaSharp.SKBitmap.Decode(req.Path);
+    if (bitmap is null) return Results.BadRequest(new { error = "reference could not be decoded" });
+    session.SetReference(bitmap);
+    return Results.Ok(new { width = bitmap.Width, height = bitmap.Height });
+});
+
+// Auto-fit (T2, first step): the exposure offset that brings the preview render closest to the reference.
+app.MapPost("/fit/{id}", (string id) =>
+{
+    if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
+    var result = session.FitExposure();
+    if (result is null) return Results.BadRequest(new { error = "load a reference first, and open a profile" });
+    return Results.Ok(new { exposureOffset = result.Value.Offset, meanDeltaE = result.Value.MeanDeltaE });
 });
 
 app.Run();
@@ -133,6 +154,10 @@ sealed class Session
         lock (_gate)
         {
             string key = kind == "modified" ? $"modified/{k}/{Edits.ExposureOffset:R}" : $"original/{k}";
+            // Keep only the renders of the current edit state: a full render is large, and old states are never reused.
+            if (kind == "modified")
+                foreach (var stale in _renders.Keys.Where(x => x.StartsWith("modified/") && !x.EndsWith($"/{Edits.ExposureOffset:R}")).ToList())
+                    _renders.Remove(stale);
             if (!_renders.TryGetValue(key, out var rgb))
             {
                 var profile = kind == "modified" && Prepared.Profile is { } p ? Edits.Apply(p) : null;
@@ -141,6 +166,67 @@ sealed class Session
             }
             return (rgb, (Width + k - 1) / k, (Height + k - 1) / k);
         }
+    }
+
+    private SkiaSharp.SKBitmap? _reference;
+
+    /// <summary>The scale the fit runs at: the 1/8 preview (about 1/64 of the pixels of a full render).</summary>
+    private const int FitScale = 8;
+
+    public void SetReference(SkiaSharp.SKBitmap bitmap)
+    {
+        lock (_gate) _reference = bitmap;
+    }
+
+    /// <summary>
+    /// Fits the exposure offset to the reference on the preview grid and sets it as the edit. Returns null
+    /// when there is no reference or no profile. The result is the offset and the mean CIEDE2000 of the
+    /// fitted preview against the reference.
+    /// </summary>
+    public (double Offset, double MeanDeltaE)? FitExposure()
+    {
+        lock (_gate)
+        {
+            if (_reference is null || Prepared.Profile is null) return null;
+
+            var negative = Negative(FitScale);
+            var reference = ReferenceRgb8(FitScale);
+            double offset = ProfileFit.FitExposureOffset(negative, reference);
+            Edits = new ProfileEdits(offset);
+
+            var rgb = DngRenderer.RenderRgb8(negative,
+                new RenderSettings(ProfileOverride: Edits.Apply(Prepared.Profile)));
+            return (offset, ProfileFit.MeanDeltaE(rgb, reference));
+        }
+    }
+
+    /// <summary>
+    /// The reference on the preview grid of scale <paramref name="k"/>, as RGB8. A reference of another size
+    /// is first scaled to the render's size; then the same pixels are taken as the preview takes (every
+    /// k-th, starting at the top-left), so the two grids line up pixel for pixel.
+    /// </summary>
+    private byte[] ReferenceRgb8(int k)
+    {
+        var full = _reference!;
+        if (full.Width != Width || full.Height != Height)
+        {
+            var info = new SkiaSharp.SKImageInfo(Width, Height, SkiaSharp.SKColorType.Rgba8888, SkiaSharp.SKAlphaType.Opaque);
+            full = full.Resize(info, SkiaSharp.SKSamplingOptions.Default)
+                ?? throw new InvalidOperationException("reference could not be resized");
+        }
+
+        int w = (Width + k - 1) / k, h = (Height + k - 1) / k;
+        var rgb = new byte[w * h * 3];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                var c = full.GetPixel(Math.Min(x * k, Width - 1), Math.Min(y * k, Height - 1));
+                int d = (y * w + x) * 3;
+                rgb[d] = c.Red;
+                rgb[d + 1] = c.Green;
+                rgb[d + 2] = c.Blue;
+            }
+        return rgb;
     }
 
     private PreparedNegative Negative(int k)

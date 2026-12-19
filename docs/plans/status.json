@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "5ba5a5b",
-  "head_subject": "Profile edits and preview subsampling for the compare tool (T1, SDK part)",
-  "commits_on_branch": 103,
-  "updated": "2026-12-19T00:18:10-08:00",
+  "head": "ad04eb5",
+  "head_subject": "Exposure auto-fit to a reference (compare tool T2, first step)",
+  "commits_on_branch": 107,
+  "updated": "2026-12-19T00:28:39-08:00",
   "tests": {
     "sdk": {
-      "passed": 910,
+      "passed": 914,
       "failed": 0,
       "skipped": 0
     },
