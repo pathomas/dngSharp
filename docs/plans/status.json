@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "16a0df6",
-  "head_subject": "Honour DNG_GOLDEN_REQUIRED for the out-of-gamut golden; resolve generated sources",
-  "commits_on_branch": 82,
-  "updated": "2026-12-18T21:55:16-08:00",
+  "head": "b97d19a",
+  "head_subject": "Port the warp's per-tile source clamp; warp the ActiveArea",
+  "commits_on_branch": 83,
+  "updated": "2026-12-18T22:01:00-08:00",
   "tests": {
     "sdk": {
-      "passed": 862,
+      "passed": 863,
       "failed": 0,
       "skipped": 0
     },

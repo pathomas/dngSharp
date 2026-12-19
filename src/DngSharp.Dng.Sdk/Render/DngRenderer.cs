@@ -158,7 +158,10 @@ public static class DngRenderer
             : renderCropAbs;
         // Native positions the gain map over the ActiveArea frame, not the full sensor.
         var uncropped = result.ActiveArea ?? simpleStage3.Bounds;
-        int stage3OriginX = (int)simpleStage3.Bounds.L, stage3OriginY = (int)simpleStage3.Bounds.T;
+        // Absolute origin of stage 3 in raw coordinates. After the warp crop the bounds are re-based
+        // to (0,0), so the origin is the ActiveArea origin instead.
+        int stage3OriginX = (int)(warpOrigin?.L ?? simpleStage3.Bounds.L);
+        int stage3OriginY = (int)(warpOrigin?.T ?? simpleStage3.Bounds.T);
         int cropOffsetX = 0, cropOffsetY = 0;
         string? maskWarning = null;
         if (renderCrop is { } cropRect)
