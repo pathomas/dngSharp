@@ -89,12 +89,21 @@ app.MapGet("/probe/{id}", (string id, int x, int y) =>
 });
 
 // Reference image (T2): decoded with SkiaSharp. It is compared at the preview grid when fitting.
-app.MapPost("/reference/{id}", (string id, OpenRequest req) =>
+app.MapPost("/reference/{id}", (string id, ReferenceRequest req) =>
 {
     if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
     if (string.IsNullOrWhiteSpace(req.Path) || !File.Exists(req.Path))
         return Results.BadRequest(new { error = "reference file not found" });
-    var bitmap = SkiaSharp.SKBitmap.Decode(req.Path);
+    var decoded = SkiaSharp.SKBitmap.Decode(req.Path);
+    if (decoded is null) return Results.BadRequest(new { error = "reference could not be decoded" });
+    // The DNG's orientation is metadata the port does not apply, so a reference may need turning to match.
+    var bitmap = req.Degrees switch
+    {
+        90 => BitmapRotation.Rotate(decoded, clockwise: true),
+        270 => BitmapRotation.Rotate(decoded, clockwise: false),
+        _ => decoded,
+    };
+    if (!ReferenceEquals(bitmap, decoded)) decoded.Dispose();
     if (bitmap is null) return Results.BadRequest(new { error = "reference could not be decoded" });
     session.SetReference(bitmap);
     return Results.Ok(new { width = bitmap.Width, height = bitmap.Height });
@@ -160,6 +169,8 @@ app.MapPost("/export/{id}", (string id, ExportRequest req) =>
 app.Run();
 
 sealed record OpenRequest(string Path);
+
+sealed record ReferenceRequest(string Path, int Degrees);
 
 sealed record EditsRequest(double ExposureOffset);
 
@@ -333,4 +344,20 @@ sealed class Session
         }
         return negative;
     }
+}
+
+// Turns a bitmap a quarter turn (new bitmap; the caller disposes the old one).
+static class BitmapRotation
+{
+    public static SkiaSharp.SKBitmap Rotate(SkiaSharp.SKBitmap src, bool clockwise)
+{
+    var dst = new SkiaSharp.SKBitmap(src.Height, src.Width);
+    using var canvas = new SkiaSharp.SKCanvas(dst);
+    canvas.Clear(SkiaSharp.SKColors.Black);
+    canvas.Translate(dst.Width / 2f, dst.Height / 2f);
+    canvas.RotateDegrees(clockwise ? 90 : -90);
+    canvas.Translate(-src.Width / 2f, -src.Height / 2f);
+    canvas.DrawBitmap(src, 0, 0, new SkiaSharp.SKSamplingOptions(SkiaSharp.SKFilterMode.Nearest, SkiaSharp.SKMipmapMode.None));
+    return dst;
+}
 }
