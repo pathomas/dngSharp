@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "53dc394",
-  "head_subject": "Keep the stage-3 origin absolute when the warp crop re-bases it",
-  "commits_on_branch": 84,
-  "updated": "2026-12-18T22:12:52-08:00",
+  "head": "e75a506",
+  "head_subject": "Unskip samples 12 and 13: they match native within thresholds",
+  "commits_on_branch": 85,
+  "updated": "2026-12-18T22:19:21-08:00",
   "tests": {
     "sdk": {
       "passed": 863,

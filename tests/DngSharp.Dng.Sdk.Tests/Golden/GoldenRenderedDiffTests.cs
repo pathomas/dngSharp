@@ -26,10 +26,7 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
 
     // Samples whose native render needs a feature the port does not implement yet.
     // The reason is printed with each result; see tests/golden/SKIP.md.
-    private static readonly Dictionary<string, string> Skip = new()
-    {
-        ["04_PGTM2_per_profile"] = "per-profile gain table map in ExtraCameraProfiles (not read)",
-    };
+    private static readonly Dictionary<string, string> Skip = new();
 
     private const long LargeFileBytes = 50L * 1024 * 1024;
 
