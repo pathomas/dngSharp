@@ -12,6 +12,7 @@
 //   dotnet run --project tools/SyntheticImageGenerator -- --outdir synthetic --size 64 128
 //   dotnet run --project tools/SyntheticImageGenerator -- --big-endian
 
+using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Tests.TestImages;
 using DngSharp.Dng.Sdk.Tiff;
 using DngSharp.Dng.Sdk.Writer;
@@ -21,6 +22,7 @@ var sizes = new List<int>();
 bool bigEndian = false;
 bool goldenOpcodes = false;
 bool goldenOutOfGamut = false;
+bool goldenRgbTables = false;
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -37,6 +39,9 @@ for (int i = 0; i < args.Length; i++)
             break;
         case "--golden-outofgamut":
             goldenOutOfGamut = true;
+            break;
+        case "--golden-rgbtables":
+            goldenRgbTables = true;
             break;
         case "--size":
             while (i + 1 < args.Length && int.TryParse(args[i + 1], out int size))
@@ -64,6 +69,12 @@ if (goldenOpcodes)
 if (goldenOutOfGamut)
 {
     WriteGoldenOutOfGamutFixture();
+    return 0;
+}
+
+if (goldenRgbTables)
+{
+    WriteGoldenRgbTablesFixtures();
     return 0;
 }
 
@@ -209,6 +220,90 @@ static void WriteGoldenOutOfGamutFixture()
     string dngPath = Path.Combine(dir, "sample.dng");
     File.WriteAllBytes(dngPath, dng);
     Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
+}
+
+// ── Golden RGB-table fixtures (--golden-rgbtables) ──────────────────────
+//
+// Three 256x256 DNG 1.6 files with RGBTables and, for the last two, two semantic masks on the image
+// grid. 16: background table only. 17: weighted sum. 18: sequential. The tables are simple channel
+// maps on a 17-division grid, so each change is visible per channel. Masks are on the image grid,
+// not half resolution, because resampling masks is not ported yet. Capture native with
+//   dng_validate -tif <folder>\rendered.tif <folder>\sample.dng
+// for each folder under tests\golden\.
+static void WriteGoldenRgbTablesFixtures()
+{
+    string repoRoot = FindRepoRoot();
+    const int size = 256;
+    var dngVersion = new byte[] { 1, 6, 0, 0 };
+
+    var pixels = new ushort[size * size * 3];
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            int i = (y * size + x) * 3;
+            pixels[i] = (ushort)(x * 257);
+            pixels[i + 1] = (ushort)(y * 257);
+            pixels[i + 2] = (ushort)(((x + y) / 2) * 257);
+        }
+
+    var background = RgbGrid("", (r, g, b) => (g, b, r));       // channel rotation
+    var sky = RgbGrid("sky", (r, g, b) => (r, 1 - g, b));       // invert green
+    var person = RgbGrid("person", (r, g, b) => (b, r, g));     // a different rotation
+
+    var skyMask = new byte[size * size];
+    var personMask = new byte[size * size];
+    for (int y = 0; y < size; y++)
+        for (int x = 0; x < size; x++)
+        {
+            skyMask[y * size + x] = (byte)x;      // left to right ramp
+            personMask[y * size + x] = (byte)y;   // top to bottom ramp: the two overlap in the middle
+        }
+    var masks = new SyntheticDngBuilder.SemanticMaskSpec[]
+    {
+        new("sky", null, size, size, skyMask),
+        new("person", null, size, size, personMask),
+    };
+
+    void Write(string folder, byte[] dng)
+    {
+        string dir = Path.Combine(repoRoot, "tests", "golden", folder);
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, "sample.dng");
+        File.WriteAllBytes(path, dng);
+        Console.WriteLine($"wrote {path} ({dng.Length} bytes)");
+    }
+
+    Write("16_synthetic_rgbtables_background", SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(
+        size, [], rgbTables: MaskedRgbTables.Create(RgbTableComposite.WeightedSum, [background]),
+        dngVersion: dngVersion, mainPixels: pixels));
+
+    var all = new[] { background, sky, person };
+    Write("17_synthetic_rgbtables_weighted", SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(
+        size, masks, rgbTables: MaskedRgbTables.Create(RgbTableComposite.WeightedSum, all),
+        dngVersion: dngVersion, mainPixels: pixels));
+
+    Write("18_synthetic_rgbtables_sequential", SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(
+        size, masks, rgbTables: MaskedRgbTables.Create(RgbTableComposite.Sequential, all),
+        dngVersion: dngVersion, mainPixels: pixels));
+}
+
+// A 17-division sRGB-gamma, sRGB-primaries table whose node value is f(node position).
+static RgbTable RgbGrid(string name, Func<double, double, double, (double R, double G, double B)> f)
+{
+    const int d = 17;
+    var samples = new ushort[d * d * d * 3];
+    for (int r = 0; r < d; r++)
+        for (int g = 0; g < d; g++)
+            for (int b = 0; b < d; b++)
+            {
+                var (or, og, ob) = f(r / (double)(d - 1), g / (double)(d - 1), b / (double)(d - 1));
+                int i = ((r * d + g) * d + b) * 3;
+                samples[i] = (ushort)Math.Round(Math.Clamp(or, 0, 1) * 65535);
+                samples[i + 1] = (ushort)Math.Round(Math.Clamp(og, 0, 1) * 65535);
+                samples[i + 2] = (ushort)Math.Round(Math.Clamp(ob, 0, 1) * 65535);
+            }
+    return new RgbTable(name, d, RgbTablePixelType.UInt16, RgbTableGamma.Srgb, RgbTablePrimaries.Srgb,
+        RgbTableGamut.Clip, samples, []);
 }
 
 static string FindRepoRoot()

@@ -1,6 +1,7 @@
 using DngSharp.Dng.Sdk.Codecs;
 using DngSharp.Dng.Sdk.Pixels;
 using DngSharp.Dng.Sdk.Primitives;
+using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Tiff;
 using DngSharp.Dng.Sdk.Writer;
 
@@ -163,7 +164,8 @@ public static class SyntheticDngBuilder
         int height,
         uint planes,
         bool bigEndian = false,
-        Action<TiffIfdToWrite, bool>? configureIfd = null)
+        Action<TiffIfdToWrite, bool>? configureIfd = null,
+        byte[]? dngVersion = null)
     {
         var bounds = new DngRect(0, 0, height, width);
         var srcBytes = new byte[interleavedPixels.Length * 2];
@@ -204,7 +206,7 @@ public static class SyntheticDngBuilder
         // the identity matrix (camera space == XYZ) so the rendered gradient
         // stays neutral gray. Deliberately no ProfileToneCurve tag — this
         // exercises the default (no-embedded-curve) fallback path.
-        ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, [1, 4, 0, 0]));
+        ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, dngVersion ?? [1, 4, 0, 0]));
         ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, [1, 0, 0, 0]));
         ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.UniqueCameraModel, "DngSharp.Dng.Sdk Synthetic Test Camera"));
         ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.Make, "DngSharp.Dng.Sdk"));
@@ -264,11 +266,25 @@ public static class SyntheticDngBuilder
     public static byte[] BuildLinearRawDngWithSemanticMasks(
         int size,
         IReadOnlyList<SemanticMaskSpec> masks,
-        bool bigEndian = false)
+        bool bigEndian = false,
+        MaskedRgbTables? rgbTables = null,
+        byte[]? dngVersion = null,
+        ushort[]? mainPixels = null)
     {
-        var pixels = new ushort[size * size * 3];
-        return BuildLinearRawDng(pixels, size, size, planes: 3, bigEndian: bigEndian, configureIfd: (ifd, be) =>
+        var pixels = mainPixels ?? new ushort[size * size * 3];
+        return BuildLinearRawDng(pixels, size, size, planes: 3, bigEndian: bigEndian, dngVersion: dngVersion, configureIfd: (ifd, be) =>
         {
+            if (rgbTables is not null)
+            {
+                var tag = rgbTables.ToBytes(be);
+                ifd.Entries.Add(new TiffEntryToWrite
+                {
+                    Tag = DngTagCode.RGBTables,
+                    Type = TiffDataType.Undefined,
+                    Count = (uint)tag.Length,
+                    Payload = tag,
+                });
+            }
             if (masks.Count == 0) return;
             var subs = masks.Select(m => BuildSemanticMaskIfd(m, be)).ToList();
             ifd.Entries.Add(new TiffEntryToWrite

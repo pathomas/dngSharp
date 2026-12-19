@@ -133,6 +133,68 @@ public sealed class MaskedRgbTables
         return new MaskedRgbTables(composite, tables);
     }
 
+    /// <summary>
+    /// The final (non-draft) RGBTables layout, as <see cref="Parse"/> reads it: numTables, compositeMethod,
+    /// then per table the name, divisions, pixel type, gamma, primaries and gamut codes, and the samples.
+    /// Counts follow <paramref name="bigEndian"/>; sample values are little-endian, as native reads them.
+    /// <para>UInt16 tables round-trip exactly. UInt8 samples are written as <c>sample / 257</c>, and Float32
+    /// samples as <c>sample / 65535</c>, which is the inverse of <see cref="Parse"/>.</para>
+    /// </summary>
+    public byte[] ToBytes(bool bigEndian)
+    {
+        using var ms = new MemoryStream();
+        WriteU32(ms, (uint)Tables.Count, bigEndian);
+        WriteU32(ms, (uint)CompositeMethod, bigEndian);
+
+        foreach (var table in Tables)
+        {
+            var name = Encoding.ASCII.GetBytes(table.SemanticName);
+            WriteU16(ms, (ushort)name.Length, bigEndian);
+            ms.Write(name);
+            ms.WriteByte((byte)table.Divisions);
+            ms.WriteByte((byte)table.PixelType);
+            ms.WriteByte((byte)table.Gamma);
+            ms.WriteByte((byte)table.Primaries);
+            ms.WriteByte((byte)table.Gamut);
+
+            foreach (ushort s in table.Samples)
+            {
+                switch (table.PixelType)
+                {
+                    case RgbTablePixelType.UInt8:
+                        ms.WriteByte((byte)System.Math.Round(s / 257.0));
+                        break;
+                    case RgbTablePixelType.UInt16:
+                        ms.WriteByte((byte)(s & 0xFF));
+                        ms.WriteByte((byte)(s >> 8));
+                        break;
+                    default:
+                        var f = new byte[4];
+                        BinaryPrimitives.WriteSingleLittleEndian(f, s / 65535f);
+                        ms.Write(f);
+                        break;
+                }
+            }
+        }
+        return ms.ToArray();
+    }
+
+    private static void WriteU32(Stream s, uint v, bool bigEndian)
+    {
+        Span<byte> b = stackalloc byte[4];
+        if (bigEndian) BinaryPrimitives.WriteUInt32BigEndian(b, v);
+        else BinaryPrimitives.WriteUInt32LittleEndian(b, v);
+        s.Write(b);
+    }
+
+    private static void WriteU16(Stream s, ushort v, bool bigEndian)
+    {
+        Span<byte> b = stackalloc byte[2];
+        if (bigEndian) BinaryPrimitives.WriteUInt16BigEndian(b, v);
+        else BinaryPrimitives.WriteUInt16LittleEndian(b, v);
+        s.Write(b);
+    }
+
     private static RgbTable ParseTable(ReadOnlySpan<byte> tag, ref int at, bool bigEndian)
     {
         ushort nameLength = U16(tag, ref at, bigEndian);
