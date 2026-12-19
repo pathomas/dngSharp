@@ -69,6 +69,28 @@ public sealed class PreparedNegative
 
     /// <summary>Set when the file's semantic masks could not be read. The render goes on without them.</summary>
     public string? SemanticMaskWarning { get; init; }
+
+    /// <summary>
+    /// A copy of this negative with a different Stage 3 image; everything else is shared. Used by the compare
+    /// tool to apply white-balance gains without re-reading the file.
+    /// </summary>
+    public PreparedNegative WithStage3(SimpleImage stage3) => new()
+    {
+        Stage3 = stage3,
+        Mask = Mask,
+        Profile = Profile,
+        Shared = Shared,
+        Orientation = Orientation,
+        MaskWarning = MaskWarning,
+        OutputReferred = OutputReferred,
+        UncroppedBounds = UncroppedBounds,
+        CropOffsetX = CropOffsetX,
+        CropOffsetY = CropOffsetY,
+        Stage3OriginX = Stage3OriginX,
+        Stage3OriginY = Stage3OriginY,
+        SemanticMasks = SemanticMasks,
+        SemanticMaskWarning = SemanticMaskWarning,
+    };
 }
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>

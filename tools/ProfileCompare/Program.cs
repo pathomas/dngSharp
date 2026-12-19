@@ -68,7 +68,7 @@ app.MapGet("/edits/{id}", (string id) =>
 app.MapPut("/edits/{id}", (string id, EditsRequest req) =>
 {
     if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
-    session.SetEdits(new ProfileEdits(req.ExposureOffset));
+    session.SetEdits(new ProfileEdits(req.ExposureOffset, req.RedGain, req.BlueGain));
     return Results.NoContent();
 });
 
@@ -114,8 +114,16 @@ app.MapPost("/fit/{id}", (string id) =>
 {
     if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
     var result = session.FitExposure();
-    if (result is null) return Results.BadRequest(new { error = "load a reference first, and open a profile" });
+    if (result is null) return Results.BadRequest(new { error = "load a reference first; the fit needs the file's own profile, not a loaded .dcp" });
     return Results.Ok(new { exposureOffset = result.Value.Offset, meanDeltaE = result.Value.MeanDeltaE });
+});
+
+app.MapPost("/fit-wb/{id}", (string id) =>
+{
+    if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
+    var result = session.FitWhiteBalance();
+    if (result is null) return Results.BadRequest(new { error = "load a reference first; the fit needs the file's own profile, not a loaded .dcp" });
+    return Results.Ok(new { redGain = result.Value.Red, blueGain = result.Value.Blue, meanDeltaE = result.Value.MeanDeltaE });
 });
 
 // Profile in and out (T4). A .dcp is loaded as the profile to tune; the tuned profile is saved as .dcp,
@@ -172,7 +180,7 @@ sealed record OpenRequest(string Path);
 
 sealed record ReferenceRequest(string Path, int Degrees);
 
-sealed record EditsRequest(double ExposureOffset);
+sealed record EditsRequest(double ExposureOffset, double RedGain = 1.0, double BlueGain = 1.0);
 
 sealed record ExportRequest(string Kind, string Path);
 
@@ -216,15 +224,17 @@ sealed class Session
     {
         lock (_gate)
         {
-            string key = kind == "modified" ? $"modified/{k}/{Edits.ExposureOffset:R}" : $"original/{k}";
+            string state = $"{Edits.ExposureOffset:R}/{Edits.RedGain:R}/{Edits.BlueGain:R}";
+            string key = kind == "modified" ? $"modified/{k}/{state}" : $"original/{k}";
             // Keep only the renders of the current edit state: a full render is large, and old states are never reused.
             if (kind == "modified")
-                foreach (var stale in _renders.Keys.Where(x => x.StartsWith("modified/") && !x.EndsWith($"/{Edits.ExposureOffset:R}")).ToList())
+                foreach (var stale in _renders.Keys.Where(x => x.StartsWith("modified/") && !x.EndsWith($"/{state}")).ToList())
                     _renders.Remove(stale);
             if (!_renders.TryGetValue(key, out var rgb))
             {
                 var profile = kind == "modified" && BaseProfile is { } p ? Edits.Apply(p) : null;
-                rgb = DngRenderer.RenderRgb8(Negative(k), new RenderSettings(ProfileOverride: profile));
+                var negative = kind == "modified" ? Edits.ApplyGains(Negative(k)) : Negative(k);
+                rgb = DngRenderer.RenderRgb8(negative, new RenderSettings(ProfileOverride: profile));
                 _renders[key] = rgb;
             }
             return (rgb, (Width + k - 1) / k, (Height + k - 1) / k);
@@ -280,14 +290,33 @@ sealed class Session
             // The fit works on the file's own profile, so it does not run while a .dcp is loaded in its place.
             if (_reference is null || Prepared.Profile is null || _baseProfile is not null) return null;
 
-            var negative = Negative(FitScale);
+            var negative = Edits.ApplyGains(Negative(FitScale));
             var reference = ReferenceRgb8(FitScale);
             double offset = ProfileFit.FitExposureOffset(negative, reference);
-            Edits = new ProfileEdits(offset);
+            Edits = Edits with { ExposureOffset = offset };
 
             var rgb = DngRenderer.RenderRgb8(negative,
                 new RenderSettings(ProfileOverride: Edits.Apply(Prepared.Profile)));
             return (offset, ProfileFit.MeanDeltaE(rgb, reference));
+        }
+    }
+
+    /// <summary>Fits the red and blue white-balance gains to the reference, keeping the exposure. Null when no fit is possible.</summary>
+    public (double Red, double Blue, double MeanDeltaE)? FitWhiteBalance()
+    {
+        lock (_gate)
+        {
+            if (_reference is null || Prepared.Profile is null || _baseProfile is not null) return null;
+
+            var negative = Edits.ApplyGains(Negative(FitScale));
+            var reference = ReferenceRgb8(FitScale);
+            var (red, blue) = ProfileFit.FitWhiteBalance(Negative(FitScale), reference, Edits.ExposureOffset);
+            Edits = Edits with { RedGain = red, BlueGain = blue };
+
+            var edited = Edits.ApplyGains(Negative(FitScale));
+            var rgb = DngRenderer.RenderRgb8(edited,
+                new RenderSettings(ProfileOverride: Edits.Apply(Prepared.Profile)));
+            return (red, blue, ProfileFit.MeanDeltaE(rgb, reference));
         }
     }
 
