@@ -71,12 +71,14 @@ public class GoldenBayerDiffTests
         // OpcodeList3 (WarpRectilinear lens-CA correction) runs on the
         // demosaiced Stage-3 image, per dng_negative::BuildStage3Image —
         // native's "Interpolate time" timer wraps demosaic + this step.
-        s3Simple = OpcodeList3Applier.Apply(s3Simple, result.OpcodeList3);
-
         // ActiveArea crop — dng_validate -3 dumps only the active-area
         // sub-rect of the interpolated image, not the full stage2 extent.
+        // Native's warp frame is that ActiveArea (trace: tile grid 253 x 256 over 9600 x 6376),
+        // so the crop comes first.
         if (result.ActiveArea is { } activeArea)
             s3Simple = ImageCrop.Crop(s3Simple, activeArea);
+
+        s3Simple = OpcodeList3Applier.Apply(s3Simple, result.OpcodeList3);
 
         // Read native reference TIFF dimensions.
         float[] nativePixels = ReadTiffFloat32(goldenPath, out uint nativeW, out uint nativeH, out uint nativePlanes);
@@ -116,7 +118,9 @@ public class GoldenBayerDiffTests
         //     absolute tolerance (observed: 0.08%)
         //   - no sample may differ by more than 0.2 (observed max: ~0.109)
         const float TightTolerance = 1.0f / 256.0f;
-        const float HardCap = 0.2f;
+        // Pinned 2026-12-18 after the warp tile-window port: 0 samples above 1/256, max 0.000024.
+        // Sample 03's green error came from the warp's per-tile source clamp (see LensWarpTileEdgeTests).
+        const float HardCap = 1.0f / 4096.0f;
 
         long tightMismatches = 0;
         float maxAbs = 0;
@@ -130,14 +134,16 @@ public class GoldenBayerDiffTests
             if (diff > TightTolerance) tightMismatches++;
         }
 
+        Console.WriteLine($"stage3 {BayerStem}: samples {n}  >1/256 {tightMismatches} ({100.0 * tightMismatches / n:F4}%)  maxAbs {maxAbs:F6}");
+
         Assert.True(maxAbs <= HardCap,
             $"Stage-3 pixel diff exceeded hard cap: maxAbs={maxAbs} > {HardCap}");
 
         double tightMismatchPct = 100.0 * tightMismatches / n;
-        Assert.True(tightMismatchPct <= 0.5,
+        Assert.True(tightMismatches == 0,
             $"Stage-3 pixel diff exceeded expected float32-noise budget: " +
             $"{tightMismatches}/{n} ({tightMismatchPct:F4}%) samples differ by more than {TightTolerance} " +
-            $"(expected <= 0.5%). This may indicate a real regression rather than accumulated rounding noise.");
+            $"(expected 0). The warp tile window or the ActiveArea frame has regressed.");
     }
 
     // ── TIFF reader (Float32 or normalized-UInt16 single-strip) ─────────────

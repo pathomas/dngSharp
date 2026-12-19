@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "0f51f26",
-  "head_subject": "Re-measure the out-of-gamut band against native; pin it",
-  "commits_on_branch": 81,
-  "updated": "2026-12-18T21:32:45-08:00",
+  "head": "16a0df6",
+  "head_subject": "Honour DNG_GOLDEN_REQUIRED for the out-of-gamut golden; resolve generated sources",
+  "commits_on_branch": 82,
+  "updated": "2026-12-18T21:55:16-08:00",
   "tests": {
     "sdk": {
-      "passed": 857,
+      "passed": 862,
       "failed": 0,
       "skipped": 0
     },

@@ -136,13 +136,26 @@ public static class DngRenderer
         if (stage3 is not SimpleImage simpleStage3)
             throw new DngException(DngError.Unknown, "Stage3 is not a SimpleImage — unexpected image type");
 
-        // OpcodeList3 runs on the demosaiced Stage-3 image, per dng_negative::BuildStage3Image.
+        // OpcodeList3 runs on the ActiveArea of the demosaiced Stage-3 image. Native's warp frame is
+        // the ActiveArea: the tile grid and centre come from it (trace of dng_filter_warp on sample 03,
+        // 2026-12-18). Cropping first matches native stage 3 exactly; DefaultCrop follows below.
+        // ImageCrop re-bases the result to (0,0), so the crops below are taken relative to this origin.
+        DngRect? warpOrigin = null;
+        if (result.ActiveArea is { } warpFrame && !warpFrame.Equals(simpleStage3.Bounds))
+        {
+            simpleStage3 = ImageCrop.Crop(simpleStage3, warpFrame);
+            warpOrigin = warpFrame;
+        }
         simpleStage3 = OpcodeList3Applier.Apply(simpleStage3, result.OpcodeList3, host);
         onStep?.Invoke($"OpcodeList3 ({result.OpcodeList3?.Count ?? 0} opcodes)");
 
         // Crop to the "clean" rendered-image rect. DefaultCropArea is what
         // dng_render.cpp uses; fall back to ActiveArea when absent.
-        var renderCrop = result.DefaultCropArea ?? result.ActiveArea;
+        var renderCropAbs = result.DefaultCropArea ?? result.ActiveArea;
+        // Stage 3 is now relative to the ActiveArea origin when the warp crop ran; move the crop with it.
+        var renderCrop = renderCropAbs is { } abs && warpOrigin is { } wo
+            ? new DngRect(abs.T - wo.T, abs.L - wo.L, abs.B - wo.T, abs.R - wo.L)
+            : renderCropAbs;
         // Native positions the gain map over the ActiveArea frame, not the full sensor.
         var uncropped = result.ActiveArea ?? simpleStage3.Bounds;
         int stage3OriginX = (int)simpleStage3.Bounds.L, stage3OriginY = (int)simpleStage3.Bounds.T;
@@ -161,7 +174,7 @@ public static class DngRenderer
             if (maskImage is { } m)
             {
                 if (m.Bounds.Equals(result.Stage1.Bounds))
-                    maskImage = ImageCrop.Crop(m, cropRect);
+                    maskImage = ImageCrop.Crop(m, renderCropAbs!.Value);
                 else
                 {
                     maskImage = null;
