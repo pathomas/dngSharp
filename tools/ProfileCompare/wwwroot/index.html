@@ -2,62 +2,158 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Profile compare (viewer)</title>
+<title>Profile compare</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 280px 1fr; height: 100vh; }
-  aside { padding: 12px; border-right: 1px solid #ccc; overflow: auto; }
-  main { display: grid; grid-template-rows: auto 1fr auto; min-width: 0; }
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, sans-serif; margin: 0; display: grid; grid-template-columns: 300px 1fr; height: 100vh; font-size: 14px; }
+  aside { padding: 12px 14px; border-right: 1px solid #ccc; overflow: auto; background: #fafafa; }
+  aside h2 { font-size: 16px; margin: 0 0 6px; }
+  aside h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: #555; margin: 18px 0 6px; border-bottom: 1px solid #ddd; padding-bottom: 3px; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 4px 0; flex-wrap: wrap; }
+  .row input[type=text] { flex: 1; min-width: 0; }
+  input[type=text] { padding: 4px 6px; font: inherit; }
+  button { padding: 4px 10px; font: inherit; cursor: pointer; }
+  button:disabled, input:disabled, select:disabled { opacity: .5; cursor: default; }
+  .slider { margin: 8px 0 2px; }
+  .slider .label { display: flex; justify-content: space-between; }
+  .slider .label b { font-family: monospace; font-weight: normal; }
+  input[type=range] { width: 100%; }
+  .hint { color: #777; font-size: 12px; margin: 2px 0 0; }
+  #status { color: #333; font-size: 13px; margin-top: 10px; min-height: 2.6em; white-space: pre-wrap; }
+  main { display: grid; grid-template-rows: 1fr auto; min-width: 0; min-height: 0; }
   #panes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 8px; min-height: 0; }
   .pane { position: relative; min-height: 0; overflow: hidden; background: #222; }
-  .pane img { width: 100%; height: 100%; object-fit: contain; cursor: crosshair; }
-  .pane h3 { position: absolute; left: 8px; top: 4px; margin: 0; color: #fff; font-size: 14px; text-shadow: 0 0 3px #000; }
-  #probe { font-family: monospace; padding: 6px 8px; border-top: 1px solid #ccc; min-height: 1.5em; }
-  label { display: block; margin-top: 10px; }
-  input[type=range] { width: 100%; }
-  #status { color: #666; font-size: 12px; margin-top: 8px; }
+  .pane img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; cursor: crosshair; }
+  .pane h3 { position: absolute; left: 8px; top: 6px; margin: 0; color: #fff; font-size: 13px; text-shadow: 0 0 3px #000; z-index: 1; pointer-events: none; }
+  #probe { font-family: monospace; padding: 8px 10px; border-top: 1px solid #ccc; min-height: 2.2em; background: #fff; }
+  #busy { position: fixed; right: 16px; bottom: 16px; background: #333; color: #fff; padding: 8px 12px; border-radius: 4px; display: none; }
 </style>
 </head>
 <body>
 <aside>
   <h2>Profile compare</h2>
-  <label>DNG path
-    <input id="path" type="text" style="width:100%" placeholder="C:\path\file.dng">
-  </label>
-  <button id="open">Open</button>
-  <div id="status"></div>
 
-  <label>Exposure offset (stops): <span id="expVal">0.00</span>
-    <input id="exp" type="range" min="-2" max="2" step="0.05" value="0" disabled>
-  </label>
-  <label>Preview scale
-    <select id="scale">
+  <h3>1. File</h3>
+  <div class="row"><input id="path" type="text" placeholder="C:\path\file.dng"></div>
+  <div class="row"><button id="open">Open DNG</button></div>
+
+  <h3>2. Reference (JPEG)</h3>
+  <div class="row"><input id="refPath" type="text" placeholder="C:\path\file.jpg" disabled></div>
+  <div class="row">
+    <label>Rotate <select id="refDeg" disabled>
+      <option value="0">0°</option><option value="90" selected>90°</option><option value="270">270°</option>
+    </select></label>
+    <button id="loadRef" disabled>Load</button>
+  </div>
+  <p class="hint">Turn the reference to match the DNG's orientation (IMG_0767 needs 90°).</p>
+
+  <h3>3. Edits</h3>
+  <div class="slider">
+    <div class="label"><span>Exposure (stops)</span><b id="expVal">0.00</b></div>
+    <input id="exp" type="range" min="-2" max="2" step="0.01" value="0" disabled>
+  </div>
+  <div class="slider">
+    <div class="label"><span>Red gain</span><b id="rgVal">1.000</b></div>
+    <input id="rg" type="range" min="0.5" max="2" step="0.001" value="1" disabled>
+  </div>
+  <div class="slider">
+    <div class="label"><span>Blue gain</span><b id="bgVal">1.000</b></div>
+    <input id="bg" type="range" min="0.5" max="2" step="0.001" value="1" disabled>
+  </div>
+  <div class="row">
+    <button id="fitExp" disabled>Fit exposure</button>
+    <button id="fitWb" disabled>Fit white balance</button>
+  </div>
+  <div class="row"><button id="reset" disabled>Reset edits</button></div>
+  <p class="hint">Fits compare against the reference on the 1/8 preview and can take a minute on a large file.</p>
+
+  <h3>4. Profile</h3>
+  <div class="row"><input id="dcpIn" type="text" placeholder="C:\path\profile.dcp" disabled></div>
+  <div class="row"><button id="loadDcp" disabled>Use this .dcp</button><button id="clearDcp" disabled>Use file's own</button></div>
+  <div class="row"><input id="outPath" type="text" placeholder="C:\path\out" disabled></div>
+  <div class="row">
+    <button id="expDcp" disabled>Save .dcp</button>
+    <button id="expJson" disabled>Save JSON</button>
+    <button id="expDng" disabled>Save DNG</button>
+  </div>
+
+  <h3>Display</h3>
+  <div class="row">
+    <label>Preview scale <select id="scale">
       <option value="8" selected>1/8 (drag)</option>
       <option value="4">1/4</option>
       <option value="2">1/2</option>
       <option value="1">full</option>
-    </select>
-  </label>
-  <button id="reset" disabled>Reset edits</button>
+    </select></label>
+  </div>
+
+  <div id="status">Open a DNG to start.</div>
+  <div id="timing" class="hint"></div>
 </aside>
 
 <main>
   <div id="panes">
-    <div class="pane"><h3>original (source profile)</h3><img id="imgOrig" alt=""></div>
+    <div class="pane"><h3>original (file's profile)</h3><img id="imgOrig" alt=""></div>
     <div class="pane"><h3>modified (edits)</h3><img id="imgMod" alt=""></div>
   </div>
-  <div id="probe">click a pane to probe a pixel</div>
+  <div id="probe">Click either pane to read the pixel at that point.</div>
 </main>
+
+<div id="busy">working...</div>
 
 <script>
   let id = null, width = 0, height = 0;
+  let edits = { exposureOffset: 0, redGain: 1, blueGain: 1 };
+  let hasDcp = false;
+  let seq = 0, timer = null, busyCount = 0;
   const $ = (s) => document.querySelector(s);
   const scale = () => parseInt($('#scale').value, 10);
-  let timer = null, seq = 0;
+  const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
   function setStatus(t) { $('#status').textContent = t; }
 
-  // Refresh both panes at the current scale. The modified pane is requested with a sequence
-  // number so a slow earlier response cannot overwrite a newer one.
+  function setBusy(on, label) {
+    busyCount += on ? 1 : -1;
+    $('#busy').style.display = busyCount > 0 ? 'block' : 'none';
+    if (on && label) $('#busy').textContent = label + '...';
+    controls(busyCount === 0 && id !== null);
+  }
+
+  // Enables the controls that need an open file. Called after every busy change.
+  function controls(on) {
+    for (const s of ['#exp', '#rg', '#bg', '#fitExp', '#fitWb', '#reset', '#refPath', '#refDeg', '#loadRef',
+                     '#dcpIn', '#loadDcp', '#outPath', '#expDcp', '#expJson', '#expDng'])
+      $(s).disabled = !on;
+    $('#clearDcp').disabled = !on || !hasDcp;
+  }
+
+  function showEdits() {
+    $('#exp').value = edits.exposureOffset;
+    $('#rg').value = edits.redGain;
+    $('#bg').value = edits.blueGain;
+    $('#expVal').textContent = edits.exposureOffset.toFixed(2);
+    $('#rgVal').textContent = edits.redGain.toFixed(3);
+    $('#bgVal').textContent = edits.blueGain.toFixed(3);
+  }
+
+  async function postJson(url, body) {
+    const r = await fetch(url, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(body) });
+    const text = await r.text();
+    let data;
+    try { data = JSON.parse(text); } catch { data = { error: text }; }
+    if (!r.ok) throw new Error(data.error || `request failed (${r.status})`);
+    return data;
+  }
+
+  // Sends all three edit values together. Sending only one would reset the others on the server.
+  function pushEdits() {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      await fetch(`/edits/${id}`, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(edits) });
+      refresh(true);
+    }, 60);
+  }
+
   function refresh(modifiedOnly) {
     if (!id) return;
     const s = scale();
@@ -68,51 +164,134 @@
     img.onload = () => {
       if (mine === seq) {
         $('#imgMod').src = img.src;
-        setStatus(`modified ${Math.round(performance.now() - t0)} ms at 1/${s}`);
+        $('#timing').textContent = `Preview 1/${s}: ${Math.round(performance.now() - t0)} ms`;
       }
     };
+    img.onerror = () => setStatus('Render failed.');
     img.src = `/render/${id}/modified?scale=${s}&_=${mine}`;
   }
 
-  // Debounced: edits are sent while dragging, and the render follows when the slider stops moving.
-  function onExposureInput() {
-    $('#expVal').textContent = parseFloat($('#exp').value).toFixed(2);
-    clearTimeout(timer);
-    timer = setTimeout(async () => {
-      await fetch(`/edits/${id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ exposureOffset: parseFloat($('#exp').value) }) });
-      refresh(true);
-    }, 60);
+  async function syncEditsFromServer() {
+    const r = await fetch(`/edits/${id}`);
+    const e = await r.json();
+    edits = { exposureOffset: e.exposureOffset, redGain: e.redGain, blueGain: e.blueGain };
+    showEdits();
   }
 
   $('#open').onclick = async () => {
-    setStatus('opening...');
-    const r = await fetch('/session', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: $('#path').value.trim() }) });
-    if (!r.ok) { setStatus('open failed: ' + (await r.text())); return; }
-    const j = await r.json();
-    id = j.id; width = j.width; height = j.height;
-    $('#exp').disabled = false; $('#reset').disabled = false;
-    $('#exp').value = 0; $('#expVal').textContent = '0.00';
-    setStatus(`${width} x ${height}`);
-    refresh(false);
+    const path = $('#path').value.trim();
+    if (!path) { setStatus('Enter the DNG path first.'); return; }
+    setBusy(true, 'Opening');
+    try {
+      const j = await postJson('/session', { path });
+      id = j.id; width = j.width; height = j.height; hasDcp = false;
+      edits = { exposureOffset: 0, redGain: 1, blueGain: 1 };
+      showEdits();
+      setStatus(`Opened ${width} x ${height}. Load a reference JPEG to fit against.`);
+      refresh(false);
+    } catch (e) { setStatus('Open failed: ' + e.message); }
+    finally { setBusy(false); }
   };
 
-  $('#exp').oninput = onExposureInput;
-  $('#scale').onchange = () => refresh(false);
-  $('#reset').onclick = () => { $('#exp').value = 0; onExposureInput(); };
+  $('#loadRef').onclick = async () => {
+    setBusy(true, 'Loading reference');
+    try {
+      const j = await postJson(`/reference/${id}`, { path: $('#refPath').value.trim(), degrees: parseInt($('#refDeg').value, 10) });
+      setStatus(`Reference loaded at ${j.width} x ${j.height}. Use Fit exposure, then Fit white balance.`);
+    } catch (e) { setStatus('Reference failed: ' + e.message); }
+    finally { setBusy(false); }
+  };
 
-  // Probe: map a click in either pane to full-resolution coordinates (the render is shown at 1/scale).
+  $('#fitExp').onclick = async () => {
+    setBusy(true, 'Fitting exposure');
+    try {
+      const j = await postJson(`/fit/${id}`, {});
+      await syncEditsFromServer();
+      setStatus(`Exposure ${j.exposureOffset.toFixed(3)} stops, mean ΔE ${j.meanDeltaE.toFixed(2)} against the reference.`);
+      refresh(true);
+    } catch (e) { setStatus('Exposure fit failed: ' + e.message); }
+    finally { setBusy(false); }
+  };
+
+  $('#fitWb').onclick = async () => {
+    setBusy(true, 'Fitting white balance');
+    try {
+      const j = await postJson(`/fit-wb/${id}`, {});
+      await syncEditsFromServer();
+      setStatus(`White balance red ${j.redGain.toFixed(3)}, blue ${j.blueGain.toFixed(3)}, mean ΔE ${j.meanDeltaE.toFixed(2)}.`);
+      refresh(true);
+    } catch (e) { setStatus('White-balance fit failed: ' + e.message); }
+    finally { setBusy(false); }
+  };
+
+  $('#exp').oninput = () => { edits.exposureOffset = parseFloat($('#exp').value); showEdits(); pushEdits(); };
+  $('#rg').oninput = () => { edits.redGain = parseFloat($('#rg').value); showEdits(); pushEdits(); };
+  $('#bg').oninput = () => { edits.blueGain = parseFloat($('#bg').value); showEdits(); pushEdits(); };
+  $('#reset').onclick = () => { edits = { exposureOffset: 0, redGain: 1, blueGain: 1 }; showEdits(); pushEdits(); };
+  $('#scale').onchange = () => refresh(false);
+
+  $('#loadDcp').onclick = async () => {
+    setBusy(true, 'Loading profile');
+    try {
+      const j = await postJson(`/profile/${id}/load`, { path: $('#dcpIn').value.trim() });
+      hasDcp = true;
+      setStatus(`Using profile "${j.name}" from the .dcp. Fits use the file's own profile, so they are off while this is loaded.`);
+      refresh(false);
+    } catch (e) { setStatus('Profile load failed: ' + e.message); }
+    finally { setBusy(false); }
+  };
+
+  $('#clearDcp').onclick = async () => {
+    setBusy(true, 'Clearing profile');
+    try {
+      await postJson(`/profile/${id}/load`, { path: '' });
+      hasDcp = false;
+      setStatus("Using the file's own profile.");
+      refresh(false);
+    } catch (e) { setStatus('Clear failed: ' + e.message); }
+    finally { setBusy(false); }
+  };
+
+  async function exportAs(kind) {
+    const path = $('#outPath').value.trim();
+    if (!path) { setStatus('Enter an output path first.'); return; }
+    setBusy(true, 'Saving');
+    try {
+      const j = await postJson(`/export/${id}`, { kind, path });
+      setStatus(`Saved ${j.saved}`);
+    } catch (e) { setStatus('Save failed: ' + e.message); }
+    finally { setBusy(false); }
+  }
+  $('#expDcp').onclick = () => exportAs('dcp');
+  $('#expJson').onclick = () => exportAs('json');
+  $('#expDng').onclick = () => exportAs('dng');
+
+  // Probe: the picture is letterboxed inside each pane (object-fit: contain), so find where the click
+  // falls on the picture first, then convert to full-resolution pixels.
+  function clickToPixel(img, ev) {
+    const box = img.getBoundingClientRect();
+    const natW = img.naturalWidth, natH = img.naturalHeight;
+    if (!natW || !natH) return null;
+    const fit = Math.min(box.width / natW, box.height / natH);
+    const offX = (box.width - natW * fit) / 2, offY = (box.height - natH * fit) / 2;
+    const px = (ev.clientX - box.left - offX) / fit;
+    const py = (ev.clientY - box.top - offY) / fit;
+    if (px < 0 || py < 0 || px >= natW || py >= natH) return null;
+    const s = scale();
+    return { x: Math.min(width - 1, Math.floor(px * s)), y: Math.min(height - 1, Math.floor(py * s)) };
+  }
+
   document.querySelectorAll('.pane img').forEach((img) => img.addEventListener('click', async (ev) => {
     if (!id) return;
-    const rect = img.getBoundingClientRect();
-    const fx = (ev.clientX - rect.left) / rect.width, fy = (ev.clientY - rect.top) / rect.height;
-    const x = Math.min(width - 1, Math.floor(fx * width)), y = Math.min(height - 1, Math.floor(fy * height));
-    const r = await fetch(`/probe/${id}?x=${x}&y=${y}`);
-    if (!r.ok) { $('#probe').textContent = 'probe failed'; return; }
+    const pt = clickToPixel(img, ev);
+    if (!pt) return;
+    const r = await fetch(`/probe/${id}?x=${pt.x}&y=${pt.y}`);
+    if (!r.ok) { $('#probe').textContent = 'Probe failed.'; return; }
     const p = await r.json();
-    $('#probe').textContent = `(${x}, ${y})  original RGB ${p.original.join(', ')}   modified RGB ${p.modified.join(', ')}`;
+    $('#probe').textContent = `(${pt.x}, ${pt.y})   original ${p.original.join(', ')}   modified ${p.modified.join(', ')}`;
   }));
+
+  controls(false);
 </script>
 </body>
 </html>

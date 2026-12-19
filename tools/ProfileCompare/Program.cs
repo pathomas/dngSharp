@@ -62,7 +62,7 @@ app.MapGet("/render/{id}/{kind}", (string id, string kind, int scale = 1) =>
 
 app.MapGet("/edits/{id}", (string id) =>
     sessions.TryGetValue(id, out var s)
-        ? Results.Ok(new { exposureOffset = s.Edits.ExposureOffset })
+        ? Results.Ok(new { exposureOffset = s.Edits.ExposureOffset, redGain = s.Edits.RedGain, blueGain = s.Edits.BlueGain })
         : Results.NotFound());
 
 app.MapPut("/edits/{id}", (string id, EditsRequest req) =>
