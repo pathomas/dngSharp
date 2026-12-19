@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "e75a506",
-  "head_subject": "Unskip samples 12 and 13: they match native within thresholds",
-  "commits_on_branch": 85,
-  "updated": "2026-12-18T22:19:21-08:00",
+  "head": "77f9494",
+  "head_subject": "Unskip sample 04: native renders it with the IFD 0 profile",
+  "commits_on_branch": 86,
+  "updated": "2026-12-18T22:23:18-08:00",
   "tests": {
     "sdk": {
-      "passed": 863,
+      "passed": 864,
       "failed": 0,
       "skipped": 0
     },

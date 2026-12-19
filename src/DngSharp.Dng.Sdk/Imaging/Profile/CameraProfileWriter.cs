@@ -27,6 +27,8 @@ public static class CameraProfileWriter
             list.Add(TagBuilder.Ascii(DngTagCode.ProfileName, profile.Name));
         if (!string.IsNullOrEmpty(profile.CopyrightInfo))
             list.Add(TagBuilder.Ascii(DngTagCode.ProfileCopyright, profile.CopyrightInfo));
+        if (!string.IsNullOrEmpty(profile.CalibrationSignatureText))
+            list.Add(TagBuilder.Ascii(DngTagCode.ProfileCalibrationSignature, profile.CalibrationSignatureText));
 
         // Up to two calibration illuminants (the reader reads 1 and 2).
         for (int i = 0; i < profile.Illuminants.Count && i < 2; i++)

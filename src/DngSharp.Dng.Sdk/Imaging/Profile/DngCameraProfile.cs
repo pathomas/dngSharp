@@ -20,6 +20,13 @@ public sealed class DngCameraProfile
     public string Name { get; set; } = string.Empty;
     public string CopyrightInfo { get; set; } = string.Empty;
     public DngFingerprint CalibrationSignature { get; set; }
+
+    /// <summary>
+    /// The ProfileCalibrationSignature text as read (tag 0xC6F4). <see cref="CalibrationSignature"/>
+    /// is its fingerprint, so the text is kept here to write it back unchanged.
+    /// </summary>
+    public string CalibrationSignatureText { get; set; } = string.Empty;
+
     public string EmbedPolicy { get; set; } = string.Empty;
 
     /// <summary>

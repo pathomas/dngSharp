@@ -37,6 +37,20 @@ public class DcpCalibrationSignatureTests
     }
 
     [Fact]
+    public void Dcp_signature_text_round_trips_through_the_writer()
+    {
+        var original = DcpProfileReader.Read(DngMemoryStream.Wrap(DcpWithSignature("SIG-A")));
+
+        var memory = new MemoryStream();
+        using (var ds = new DngStream(memory, bigEndian: false, leaveOpen: true))
+            DcpProfileWriter.Write(ds, original, bigEndian: false);
+        var read = DcpProfileReader.Read(DngMemoryStream.Wrap(memory.ToArray()));
+
+        Assert.Equal("SIG-A", read.CalibrationSignatureText);
+        Assert.Equal(original.CalibrationSignature, read.CalibrationSignature);
+    }
+
+    [Fact]
     public void Dcp_without_signature_has_the_default()
     {
         var profile = DcpProfileReader.Read(DngMemoryStream.Wrap(DcpWithSignature(null)));

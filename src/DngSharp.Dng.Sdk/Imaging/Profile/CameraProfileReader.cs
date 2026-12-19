@@ -131,6 +131,7 @@ public static class CameraProfileReader
             }
         }
         profile.Name = ReadAsciiTag(stream, ifd, DngTagCode.ProfileName) ?? string.Empty;
+        profile.CalibrationSignatureText = ReadAsciiTag(stream, ifd, DngTagCode.ProfileCalibrationSignature) ?? string.Empty;
         profile.CopyrightInfo = ReadAsciiTag(stream, ifd, DngTagCode.ProfileCopyright) ?? string.Empty;
         if (ifd.Find(DngTagCode.BaselineExposureOffset) is { } bexOffset)
             profile.BaselineExposureOffset = ReadScalarSRationalDouble(stream, bexOffset, bigEndian);

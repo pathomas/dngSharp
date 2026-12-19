@@ -13,8 +13,6 @@
 - `profile-rgb-tables` — Partly done: the parser, the 3D transform and the background table
   are in (G5–G7). Still open: semantic masks (G8), masked compositing (G9), a native check on
   synthetic fixtures (G10), and writing both tags (G11).
-- `dcp-calibration-signature-writeback` — `DcpProfileWriter` cannot write the calibration
-  signature back; `DngCameraProfile` keeps only the MD5. Plan Task 6.
 - `gpu-gain-map-rgb-tables` — The GPU backend declines gain maps and RGB tables. Decided
   2026-12-18: implement them on GPU (plan Task 11).
 - `cct-robertson-low-temp` **[low priority]** — `CctRobertson`'s extended low-temperature path
@@ -152,6 +150,7 @@ Skip and document samples requiring unimplemented opcodes.
 | `sample-03-warp-tile-window` | The warp clamps each source sample to its own tile's source area (native `dng_filter_warp::ProcessArea`), with tiles laid out as the area task lays them out, and the warp runs on the ActiveArea frame. Traced with a native build of `dng_validate` (scratch copy, MSVC, `/MT`). Stage 3 for sample 03 now matches native: 0 samples above 1/256, max 0.000024 (was 149,188 above 1/256 before the port). Render: mean ΔE 0.022, p99 0.555 (was 0.527 and 3.005). Plan Task 3. |
 | `sample-12-13-unskipped` | Samples 12 and 13 pass without a skip: mean ΔE 0.318, p99 0.935, max 1.733 (3000×2000). The old "mean dE 1.49" skip reason predates the ShadowScale, camera-clip and warp fixes. Probe with the look table and HueSatMap removed in turn: removing either makes it worse (no look table: mean 1.791; no HueSatMap: 3.647), so both tables are needed and right. Plan Task 4. |
 | `sample-04-unskipped` | Sample 04 passes without a skip: mean ΔE 0.003, p99 0.005, max 0.662 (1000×1000). Native renders with the IFD 0 profile ("PGTM Example"), so the `ExtraCameraProfiles` gain map is not used by the default render. No `ExtraCameraProfiles` TODO was needed. Plan Task 5. |
+| `dcp-calibration-signature-writeback` | The profile keeps the ProfileCalibrationSignature text (`CalibrationSignatureText`) as well as its fingerprint, and the writer emits it, so a `.dcp` round-trips its signature. Test: `Dcp_signature_text_round_trips_through_the_writer` (failed to compile before the change). Plan Task 6. |
 | `out-of-gamut-bright-band` | Re-measured against native on `19_synthetic_outofgamut_red` (64×64 saturated red ramp): mean ΔE 0.009, p99 0.247, edge band 0.031, after the `13ee5c1` clip and pin. Pinned as a regression test. The original generator was scratch-only, so the exact earlier band is not reproduced. Plan Task 2. |
 | `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
 | `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |
