@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "2dc2888",
-  "head_subject": "Record decisions D2-D4: trace approved, GPU parity, CCT later",
-  "commits_on_branch": 80,
-  "updated": "2026-12-18T21:28:09-08:00",
+  "head": "0f51f26",
+  "head_subject": "Re-measure the out-of-gamut band against native; pin it",
+  "commits_on_branch": 81,
+  "updated": "2026-12-18T21:32:45-08:00",
   "tests": {
     "sdk": {
-      "passed": 856,
+      "passed": 857,
       "failed": 0,
       "skipped": 0
     },

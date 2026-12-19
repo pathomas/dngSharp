@@ -29,7 +29,10 @@ public class GoldenOutOfGamutTests(ITestOutputHelper output)
         var source = Path.Combine(Dir, "sample.dng");
         if (!File.Exists(golden) || !File.Exists(source))
         {
-            output.WriteLine("skipped: run SyntheticImageGenerator --golden-outofgamut and dng_validate -tif to create the golden");
+            var why = "run SyntheticImageGenerator --golden-outofgamut and dng_validate -tif to create the golden";
+            if (Environment.GetEnvironmentVariable("DNG_GOLDEN_REQUIRED") == "1")
+                Assert.Fail($"golden required but not checked ({why}).");
+            output.WriteLine($"skipped: {why}");
             return;
         }
 

@@ -22,6 +22,9 @@ public class GoldenSampleListTests : IDisposable
         // sampleC: golden folder present without rendered.tif; source present.
         Directory.CreateDirectory(Path.Combine(_root, "tests", "golden", "sampleC"));
         Touch("dng_sdk_1_7_1/sample_files/sampleC.dng");
+        // sampleD: generated fixture; source lives in its golden folder.
+        Touch("tests/golden/sampleD/rendered.tif");
+        Touch("tests/golden/sampleD/sample.dng");
     }
 
     public void Dispose()
@@ -37,8 +40,8 @@ public class GoldenSampleListTests : IDisposable
         File.WriteAllText(path, "x");
     }
 
-    private static readonly string[] CompleteOnly = ["sampleA"];
-    private static readonly string[] AllFolders = ["sampleA", "sampleB", "sampleC"];
+    private static readonly string[] CompleteOnly = ["sampleA", "sampleD"];
+    private static readonly string[] AllFolders = ["sampleA", "sampleB", "sampleC", "sampleD"];
 
     [Fact]
     public void Without_required_only_complete_samples_are_listed()

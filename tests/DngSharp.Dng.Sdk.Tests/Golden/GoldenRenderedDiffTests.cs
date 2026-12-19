@@ -64,7 +64,16 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
     }
 
     private static string GoldenPath(string root, string sample) => Path.Combine(root, "tests", "golden", sample, "rendered.tif");
-    private static string SourcePath(string root, string sample) => Path.Combine(root, "dng_sdk_1_7_1", "sample_files", sample + ".dng");
+    /// <summary>
+    /// Adobe samples live in dng_sdk_1_7_1/sample_files; generated fixtures keep their source in
+    /// their golden folder as sample.dng. The first that exists wins.
+    /// </summary>
+    private static string SourcePath(string root, string sample)
+    {
+        var adobe = Path.Combine(root, "dng_sdk_1_7_1", "sample_files", sample + ".dng");
+        if (File.Exists(adobe)) return adobe;
+        return Path.Combine(root, "tests", "golden", sample, "sample.dng");
+    }
 
     /// <summary>Fails when DNG_GOLDEN_REQUIRED=1, so a missing golden cannot pass silently in a run that needs it.</summary>
     private static void RequireGolden(string sample, string why)
@@ -85,7 +94,7 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
         }
 
         var golden = Path.Combine(RepoRoot, "tests", "golden", sample, "rendered.tif");
-        var source = Path.Combine(RepoRoot, "dng_sdk_1_7_1", "sample_files", sample + ".dng");
+        var source = SourcePath(RepoRoot, sample);
 
         if (!File.Exists(golden) || !File.Exists(source))
         {
