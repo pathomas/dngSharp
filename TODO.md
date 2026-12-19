@@ -86,14 +86,6 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 
 ## ⏸ Blocked
 
-### `golden-stage-diff` — Stage-1/2/3 TIFF pixel diff in xUnit
-**Blocked by:** native stage golden needs warp/opcode corrections not yet ported (see
-`tests/golden/SKIP.md`).
-
-For samples whose pipeline the managed port covers, diff pixel data against native
-`dng_validate -1/-2/-3` stage TIFFs. Bit-exact for integer pipelines; ULP-bounded for float.
-Skip and document samples requiring unimplemented opcodes.
-
 ---
 
 ## ✅ Done
@@ -155,6 +147,7 @@ Skip and document samples requiring unimplemented opcodes.
 | `sample-12-13-unskipped` | Samples 12 and 13 pass without a skip: mean ΔE 0.318, p99 0.935, max 1.733 (3000×2000). The old "mean dE 1.49" skip reason predates the ShadowScale, camera-clip and warp fixes. Probe with the look table and HueSatMap removed in turn: removing either makes it worse (no look table: mean 1.791; no HueSatMap: 3.647), so both tables are needed and right. Plan Task 4. |
 | `sample-04-unskipped` | Sample 04 passes without a skip: mean ΔE 0.003, p99 0.005, max 0.662 (1000×1000). Native renders with the IFD 0 profile ("PGTM Example"), so the `ExtraCameraProfiles` gain map is not used by the default render. No `ExtraCameraProfiles` TODO was needed. Plan Task 5. |
 | `dcp-calibration-signature-writeback` | The profile keeps the ProfileCalibrationSignature text (`CalibrationSignatureText`) as well as its fingerprint, and the writer emits it, so a `.dcp` round-trips its signature. Test: `Dcp_signature_text_round_trips_through_the_writer` (failed to compile before the change). Plan Task 6. |
+| `golden-stage-diff` | `GoldenStagePixelDiffTests` compares managed Stage 1, 2 and 3 with native for samples 04–14, all passing. Sample 03 is covered by `GoldenBayerDiffTests` (stage 3, exact to 0.000024). Samples 01 and 02 are excluded on purpose: their stage TIFFs are about 360 MB each. Their coverage comes from the tag-level and JXL decoder tests. Closed 2026-12-18. |
 | `out-of-gamut-bright-band` | Re-measured against native on `19_synthetic_outofgamut_red` (64×64 saturated red ramp): mean ΔE 0.009, p99 0.247, edge band 0.031, after the `13ee5c1` clip and pin. Pinned as a regression test. The original generator was scratch-only, so the exact earlier band is not reproduced. Plan Task 2. |
 | `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
 | `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |
@@ -165,8 +158,7 @@ Skip and document samples requiring unimplemented opcodes.
 ## Dependency graph (pending + blocked)
 
 ```
-golden-stage-diff       ← demosaic-bilinear ✅ + inventory-goldens ✅
-                          → unblocked but native golden has warp mismatch; see SKIP.md
+golden-stage-diff       ← closed (see Done)
 ```
 
 ---
