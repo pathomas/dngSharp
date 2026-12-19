@@ -76,6 +76,43 @@ public class PreviewSubsampleTests
     }
 
     [Fact]
+    public void Grid_offsets_sum_to_the_coarse_position_of_the_full_offsets()
+    {
+        // Crop offset 1 and stage origin 1 sum to 2; on a 2x grid that is coarse position 1, not 0 + 0.
+        var prepared = Prepare(SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64));
+        var negative = new PreparedNegative
+        {
+            Stage3 = prepared.Stage3,
+            Shared = prepared.Shared,
+            UncroppedBounds = prepared.UncroppedBounds,
+            CropOffsetX = 1,
+            Stage3OriginX = 1,
+        };
+
+        var preview = PreviewSubsample.Subsample(negative, 2);
+
+        Assert.Equal(1, preview.CropOffsetX + preview.Stage3OriginX);
+    }
+
+    [Fact]
+    public void Uncropped_frame_keeps_the_width_of_the_subsampled_masks()
+    {
+        // The frame spans columns 1..5 (width 4). Subsampled by 2 it spans 2 coarse columns, and a mask
+        // of width 4 subsamples to width 2, so the two must agree for the mask to stay on the grid.
+        var prepared = Prepare(SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64));
+        var negative = new PreparedNegative
+        {
+            Stage3 = prepared.Stage3,
+            Shared = prepared.Shared,
+            UncroppedBounds = new DngSharp.Dng.Sdk.Primitives.DngRect(0, 1, 6, 5),
+        };
+
+        var preview = PreviewSubsample.Subsample(negative, 2);
+
+        Assert.Equal(2u, preview.UncroppedBounds.W);
+    }
+
+    [Fact]
     public void Scale_one_is_the_same_negative()
     {
         var prepared = Prepare(SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64));

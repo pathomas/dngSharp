@@ -29,8 +29,9 @@ public static class PreviewSubsample
             MaskWarning = n.MaskWarning,
             OutputReferred = n.OutputReferred,
             UncroppedBounds = ScaleRect(n.UncroppedBounds, k),
-            CropOffsetX = n.CropOffsetX / k,
-            CropOffsetY = n.CropOffsetY / k,
+            // The renderer adds the two offsets, so only their sum matters: keep the sum at the coarse position of the full sum.
+            CropOffsetX = (n.CropOffsetX + n.Stage3OriginX) / k - n.Stage3OriginX / k,
+            CropOffsetY = (n.CropOffsetY + n.Stage3OriginY) / k - n.Stage3OriginY / k,
             Stage3OriginX = n.Stage3OriginX / k,
             Stage3OriginY = n.Stage3OriginY / k,
             SemanticMasks = n.SemanticMasks.Select(m => new SemanticMask
@@ -74,7 +75,7 @@ public static class PreviewSubsample
         return dst;
     }
 
-    /// <summary>A rectangle on the k-times coarser grid: the origin rounds down, the far edges round up.</summary>
+    /// <summary>A rectangle on the k-times coarser grid: the origin rounds down; the size rounds up, as the subsampled images do.</summary>
     private static DngRect ScaleRect(DngRect r, int k) =>
-        new(r.T / k, r.L / k, (r.B + k - 1) / k, (r.R + k - 1) / k);
+        new(r.T / k, r.L / k, r.T / k + (r.B - r.T + k - 1) / k, r.L / k + (r.R - r.L + k - 1) / k);
 }
