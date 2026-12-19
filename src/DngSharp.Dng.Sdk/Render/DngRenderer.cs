@@ -66,6 +66,9 @@ public sealed class PreparedNegative
     /// area happens in the masked RGB-table applier, not here.
     /// </summary>
     public IReadOnlyList<SemanticMask> SemanticMasks { get; init; } = [];
+
+    /// <summary>Set when the file's semantic masks could not be read. The render goes on without them.</summary>
+    public string? SemanticMaskWarning { get; init; }
 }
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>
@@ -207,6 +210,19 @@ public static class DngRenderer
         // mask is composited over it, not used to shrink the image.
         onStep?.Invoke("crop");
 
+        // Semantic masks are optional data for the RGB-table step. A file whose masks cannot be read
+        // still renders, as it did before masks were read; the reason is kept in SemanticMaskWarning.
+        IReadOnlyList<SemanticMask> semanticMasks = [];
+        string? semanticMaskWarning = null;
+        try
+        {
+            semanticMasks = SemanticMaskReader.ReadAll(stream, container, registry, host);
+        }
+        catch (DngException ex)
+        {
+            semanticMaskWarning = $"semantic masks not read: {ex.Message}";
+        }
+
         return new PreparedNegative
         {
             Stage3 = simpleStage3,
@@ -221,7 +237,8 @@ public static class DngRenderer
             CropOffsetY = cropOffsetY,
             Stage3OriginX = stage3OriginX,
             Stage3OriginY = stage3OriginY,
-            SemanticMasks = SemanticMaskReader.ReadAll(stream, container, registry, host),
+            SemanticMasks = semanticMasks,
+            SemanticMaskWarning = semanticMaskWarning,
         };
     }
 

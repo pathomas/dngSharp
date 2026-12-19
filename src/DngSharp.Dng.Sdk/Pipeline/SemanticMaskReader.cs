@@ -15,7 +15,12 @@ namespace DngSharp.Dng.Sdk.Pipeline;
 /// <summary>
 /// Reads the semantic masks of a DNG: every SubIFD with NewSubFileType <c>SemanticMask</c>
 /// (native <c>dng_negative</c> semantic-mask parsing, <c>dng_ifd.cpp</c> tags 0xCD2E, 0xCD30,
-/// 0xCD38). A mask without <c>SemanticName</c> is skipped, as it has no label to match a table.
+/// 0xCD38).
+/// <para>Deviation from native: native keeps a mask with an empty name, and such a mask never
+/// matches a named table. This reader drops it, so its pixels are not read at all.</para>
+/// <para>A <c>MaskSubArea</c> that is not LONG x4 is an error. One that does not place the mask
+/// inside the whole image is ignored (origin and whole-image area stay empty), as native's
+/// <c>IsMaskSubAreaValid</c> does.</para>
 /// </summary>
 public static class SemanticMaskReader
 {
@@ -53,10 +58,19 @@ public static class SemanticMaskReader
             DngRect? whole = null;
             if (ifd.Find(DngTagCode.MaskSubArea) is { } area)
             {
+                if (area.Type != TiffDataType.Long)
+                    DngThrow.BadFormat($"MaskSubArea of mask '{name}' must be LONG, not {area.Type}.");
                 var v = ReadUInt32Array(stream, area, 4, be);
+
                 // Native order: [0] top, [1] left, [2] whole-image width, [3] whole-image height.
-                origin = new DngPoint((int)v[0], (int)v[1]);
-                whole = new DngRect(0, 0, (int)v[3], (int)v[2]);
+                var wholeArea = new DngRect(0, 0, (int)v[3], (int)v[2]);
+                var placed = new DngRect((int)v[0], (int)v[1],
+                    (int)v[0] + (int)pixels.Bounds.H, (int)v[1] + (int)pixels.Bounds.W);
+                if (Inside(placed, wholeArea))
+                {
+                    origin = new DngPoint((int)v[0], (int)v[1]);
+                    whole = wholeArea;
+                }
             }
 
             masks.Add(new SemanticMask
@@ -88,13 +102,13 @@ public static class SemanticMaskReader
             {
                 long so = src.Buffer.OffsetBytes(r, c, 0);
                 long dOff = dst.Buffer.OffsetBytes(r, c, 0) / sizeof(float);
-                dstFloats[(int)dOff] = src.PixelType switch
+                dstFloats[(int)dOff] = float.Clamp(src.PixelType switch
                 {
                     PixelType.UInt8 => srcBytes[(int)so] / 255f,
                     PixelType.UInt16 => MemoryMarshal.Read<ushort>(srcBytes.Slice((int)so)) / 65535f,
                     PixelType.Float32 => MemoryMarshal.Read<float>(srcBytes.Slice((int)so)),
                     _ => DngThrowUnsupported(src.PixelType),
-                };
+                }, 0f, 1f);
             }
 
         return dst;
@@ -106,18 +120,19 @@ public static class SemanticMaskReader
         return 0f;
     }
 
-    /// <summary>Reads <paramref name="count"/> UInt32 values of a tag (inline or out of line).</summary>
+    /// <summary>True when rectangle <paramref name="a"/> lies entirely inside <paramref name="b"/>.</summary>
+    private static bool Inside(DngRect a, DngRect b) =>
+        a.T >= b.T && a.L >= b.L && a.B <= b.B && a.R <= b.R;
+
+    /// <summary>Reads <paramref name="count"/> UInt32 values of a LONG tag. Four LONGs never fit inline.</summary>
     private static uint[] ReadUInt32Array(DngStream stream, TiffIfdEntry entry, int count, bool be)
     {
-        if (entry.Count < (ulong)count)
+        if (entry.Count != (ulong)count)
             DngThrow.BadFormat($"MaskSubArea has {entry.Count} values, expected {count}.");
+        if (entry.IsInline)
+            DngThrow.BadFormat("MaskSubArea must not be stored inline.");
 
         var result = new uint[count];
-        if (entry.IsInline)
-        {
-            result[0] = entry.GetScalarUInt(be);
-            return result;
-        }
 
         long saved = stream.Position;
         try

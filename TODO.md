@@ -10,6 +10,9 @@
 
 ### Color-profile remaining items
 
+- `semantic-mask-memory` — `SemanticMaskReader` reads every mask eagerly as Float32, about
+  96 MB for a 6000×4000 mask and up to 100 masks. Decide at G9 whether to keep the file's
+  8-bit or 16-bit samples, or read on demand.
 - `extra-camera-profiles` **[low priority]** — `ExtraCameraProfiles` (0xC6F5) is not read. Sample
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.

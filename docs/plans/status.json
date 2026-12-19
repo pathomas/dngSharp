@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "8975b89",
-  "head_subject": "Reorder the remaining plan: RGB tables and GPU parity first",
-  "commits_on_branch": 91,
-  "updated": "2026-12-18T22:50:04-08:00",
+  "head": "7079c32",
+  "head_subject": "Read semantic masks (G8): name, instance ID, MaskSubArea, Float32 pixels",
+  "commits_on_branch": 92,
+  "updated": "2026-12-18T22:58:01-08:00",
   "tests": {
     "sdk": {
-      "passed": 871,
+      "passed": 876,
       "failed": 0,
       "skipped": 0
     },

@@ -9,8 +9,9 @@ namespace DngSharp.Dng.Sdk.Imaging;
 /// <para>
 /// <see cref="Origin"/> and <see cref="WholeImageArea"/> come from <c>MaskSubArea</c> (0xCD38,
 /// native <c>dng_semantic_mask::CalcMaskSubArea</c>): the mask covers the rectangle at
-/// <see cref="Origin"/> within an image of <see cref="WholeImageArea"/> size. Without the tag, the
-/// mask is taken to cover the whole image at (0,0) and <see cref="WholeImageArea"/> is null.
+/// <see cref="Origin"/> within an image of <see cref="WholeImageArea"/> size. When the tag is absent, or
+/// does not place the mask inside that image, <see cref="Origin"/> is (0,0) and
+/// <see cref="WholeImageArea"/> is null: the placement is unknown.
 /// </para>
 /// </summary>
 public sealed class SemanticMask

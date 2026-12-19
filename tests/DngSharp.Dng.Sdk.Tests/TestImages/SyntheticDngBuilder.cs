@@ -245,17 +245,21 @@ public static class SyntheticDngBuilder
     /// <param name="Height">Mask height in pixels.</param>
     /// <param name="Pixels8">One byte per pixel, row-major, Width*Height bytes.</param>
     /// <param name="SubArea">MaskSubArea: (top, left) origin and the whole-image width and height; null writes no tag.</param>
+    /// <param name="PlanarConfig2">Writes PlanarConfiguration = 2 (planar), which the reader does not support.</param>
+    /// <param name="SubAreaAsShort">Writes MaskSubArea as SHORT instead of LONG, which native rejects.</param>
     public sealed record SemanticMaskSpec(
         string? Name,
         string? InstanceId,
         int Width,
         int Height,
         byte[] Pixels8,
-        (uint Top, uint Left, uint WholeWidth, uint WholeHeight)? SubArea = null);
+        (uint Top, uint Left, uint WholeWidth, uint WholeHeight)? SubArea = null,
+        bool PlanarConfig2 = false,
+        bool SubAreaAsShort = false);
 
     /// <summary>
     /// A <paramref name="size"/>x<paramref name="size"/> LinearRaw DNG whose IFD 0 lists the given
-    /// semantic masks as SubIFDs (NewSubFileType SemanticMask). The main image is the gradient pattern.
+    /// semantic masks as SubIFDs (NewSubFileType SemanticMask). The main image is zero-filled.
     /// </summary>
     public static byte[] BuildLinearRawDngWithSemanticMasks(
         int size,
@@ -289,8 +293,11 @@ public static class SyntheticDngBuilder
         ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.ImageLength, (uint)m.Height, be));
         ifd.Entries.Add(TagBuilder.UInt16Array(DngTagCode.BitsPerSample, [8], be));
         ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.Compression, (ushort)Compression.Uncompressed, be));
-        ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.PhotometricInterpretation, 1, be)); // BlackIsZero
+        // Native requires PhotometricMask (52527) for a semantic mask (dng_ifd.cpp, NewSubFileType check).
+        ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.PhotometricInterpretation, (ushort)Photometric.PhotometricMask, be));
         ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.SamplesPerPixel, 1, be));
+        if (m.PlanarConfig2)
+            ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.PlanarConfiguration, 2, be));
         ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.RowsPerStrip, (uint)m.Height, be));
         ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.StripByteCounts, (uint)m.Pixels8.Length, be));
         ifd.Entries.Add(new TiffEntryToWrite
@@ -305,8 +312,11 @@ public static class SyntheticDngBuilder
 
         if (m.Name is not null) ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.SemanticName, m.Name));
         if (m.InstanceId is not null) ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.SemanticInstanceID, m.InstanceId));
-        if (m.SubArea is { } s)
-            ifd.Entries.Add(TagBuilder.UInt32Array(DngTagCode.MaskSubArea, [s.Top, s.Left, s.WholeWidth, s.WholeHeight], be));
+        if (m.SubArea is { } s && m.SubAreaAsShort)
+            ifd.Entries.Add(TagBuilder.UInt16Array(DngTagCode.MaskSubArea,
+                [(ushort)s.Top, (ushort)s.Left, (ushort)s.WholeWidth, (ushort)s.WholeHeight], be));
+        else if (m.SubArea is { } t)
+            ifd.Entries.Add(TagBuilder.UInt32Array(DngTagCode.MaskSubArea, [t.Top, t.Left, t.WholeWidth, t.WholeHeight], be));
         return ifd;
     }
 
