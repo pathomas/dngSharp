@@ -303,7 +303,9 @@ public static class GpuKernels
             {
                 int localRow = row + p.GainOffsetY - p.RgbFrameTop;
                 int localCol = col + p.GainOffsetX - p.RgbFrameLeft;
-                ApplyRgbTablesGpu(rgbSamples, rgbMeta, rgbMasks, p, ref or, ref og, ref ob, localRow * p.RgbWidth + localCol);
+                // Off the mask grid the CPU throws; the device leaves the pixel untouched rather than read outside the masks.
+                if (localRow >= 0 && localRow < p.RgbHeight && localCol >= 0 && localCol < p.RgbWidth)
+                    ApplyRgbTablesGpu(rgbSamples, rgbMeta, rgbMasks, p, ref or, ref og, ref ob, localRow * p.RgbWidth + localCol);
             }
 
             float pr = or, pg = og, pb = ob;
@@ -448,10 +450,11 @@ public static class GpuKernels
         bool hasDecode = meta[mb + RgbMetaHasDecode] != 0f;
         bool hasGamut = meta[mb + RgbMetaExtendGamut] != 0f;
 
-        float srcR = r, srcG = g, srcB = b;
+        // Sanitise first, then keep the input for the mask blend (as RgbTableTransform.Apply does).
         r = RgbFinite(r);
         g = RgbFinite(g);
         b = RgbFinite(b);
+        float srcR = r, srcG = g, srcB = b;
 
         float dR = 0f, dG = 0f, dB = 0f;
         if (hasEncode)
@@ -523,9 +526,11 @@ public static class GpuKernels
     private static float RgbMat(ArrayView<float> meta, int at, int row, float r, float g, float b) =>
         meta[at + row * 3] * r + meta[at + row * 3 + 1] * g + meta[at + row * 3 + 2] * b;
 
-    private static float RgbFinite(float x) => XMath.IsFinite(x) ? XMath.Clamp(x, -1e30f, 1e30f) : 0f;
+    /// <summary>Native-style sanitising (<c>RgbTableTransform</c> Finite): NaN becomes 0, infinities are capped at ±1e30.</summary>
+    private static float RgbFinite(float x) => float.IsNaN(x) ? 0f : XMath.Clamp(x, -1e30f, 1e30f);
 
-    private static float RgbPin01(float x) => XMath.IsFinite(x) ? XMath.Clamp(x, 0f, 1f) : 0f;
+    /// <summary>Pin to 0..1 (<c>RgbTableTransform</c> Pin01): NaN becomes 0, infinities clamp to the ends.</summary>
+    private static float RgbPin01(float x) => float.IsNaN(x) ? 0f : XMath.Clamp(x, 0f, 1f);
 
     /// <summary>Encoding gamma (<c>RgbTableTransform</c>): kinds as <c>RgbTableGpuPlan.Gamma*</c>.</summary>
     private static float RgbGammaEncode(int kind, float x)

@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "15eea1c",
-  "head_subject": "Apply the gain table map on the GPU (plan Task 11, gain-map part)",
-  "commits_on_branch": 99,
-  "updated": "2026-12-18T23:59:45-08:00",
+  "head": "5f97a29",
+  "head_subject": "Apply masked RGB tables on the GPU (plan Task 11, RGB-table part)",
+  "commits_on_branch": 100,
+  "updated": "2026-12-19T00:06:17-08:00",
   "tests": {
     "sdk": {
       "passed": 903,
@@ -12,7 +12,7 @@
       "skipped": 0
     },
     "gpu": {
-      "passed": 39,
+      "passed": 41,
       "failed": 0,
       "skipped": 0
     }

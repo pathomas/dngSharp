@@ -140,19 +140,19 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
     }
 
     /// <summary>Masked RGB tables: a background table and two named tables, with masks on the Stage 3 grid.</summary>
-    private static DngCameraProfile RgbTablesProfile(RgbTableComposite composite)
+    private static DngCameraProfile RgbTablesProfile(RgbTableComposite composite, bool encoded = false)
     {
         var p = Profile(withCurve: true);
         p.RgbTables = MaskedRgbTables.Create(composite,
         [
-            Constant("", 0.2, 0.4, 0.6),
-            Constant("sky", 0.9, 0.1, 0.1),
-            Constant("person", 0.1, 0.8, 0.2),
+            Constant("", 0.2, 0.4, 0.6, encoded),
+            Constant("sky", 0.9, 0.1, 0.1, encoded),
+            Constant("person", 0.1, 0.8, 0.2, encoded),
         ]);
         return p;
     }
 
-    private static RgbTable Constant(string name, double r, double g, double b)
+    private static RgbTable Constant(string name, double r, double g, double b, bool encoded = false)
     {
         var s = new ushort[17 * 17 * 17 * 3];
         for (int i = 0; i < s.Length / 3; i++)
@@ -161,16 +161,18 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
             s[i * 3 + 1] = (ushort)System.Math.Round(g * 65535);
             s[i * 3 + 2] = (ushort)System.Math.Round(b * 65535);
         }
-        return new RgbTable(name, 17, RgbTablePixelType.UInt16, RgbTableGamma.Linear, RgbTablePrimaries.ProPhoto,
-            RgbTableGamut.Clip, s, []);
+        return new RgbTable(name, 17, RgbTablePixelType.UInt16, encoded ? RgbTableGamma.Srgb : RgbTableGamma.Linear, encoded ? RgbTablePrimaries.Srgb : RgbTablePrimaries.ProPhoto,
+            encoded ? RgbTableGamut.Extend : RgbTableGamut.Clip, s, []);
     }
 
     [Theory]
-    [InlineData(RgbTableComposite.WeightedSum)]
-    [InlineData(RgbTableComposite.Sequential)]
-    public void Gpu_matches_cpu_with_masked_rgb_tables(RgbTableComposite composite)
+    [InlineData(RgbTableComposite.WeightedSum, false)]
+    [InlineData(RgbTableComposite.Sequential, false)]
+    [InlineData(RgbTableComposite.WeightedSum, true)]
+    [InlineData(RgbTableComposite.Sequential, true)]
+    public void Gpu_matches_cpu_with_masked_rgb_tables(RgbTableComposite composite, bool encoded)
     {
-        var n = Negative(RgbTablesProfile(composite));
+        var n = Negative(RgbTablesProfile(composite, encoded));
         n = new PreparedNegative
         {
             Stage3 = n.Stage3,
