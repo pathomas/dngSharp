@@ -267,7 +267,7 @@ public static class Stage3Renderer
     /// <param name="gainArea">Uncropped Stage 3 bounds the map is positioned over (defaults to this image's bounds).</param>
     /// <param name="gainOffsetX">Offset from this image's columns to the uncropped column (crop origin plus bounds).</param>
     /// <param name="gainOffsetY">Offset from this image's rows to the uncropped row.</param>
-    /// <param name="rgbBackground">Background RGB table (RGBTables entry with no semantic mask), applied after the tone curve on the native path.</param>
+    /// <param name="rgbTables">Masked RGB tables (RGBTables entries, background and named), applied after the tone curve on the native path.</param>
     /// <param name="cameraWhite">Per-channel camera white: camera values are clipped to it before the camera-to-ProPhoto matrix (native). Null means no clip.</param>
     /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
@@ -289,7 +289,7 @@ public static class Stage3Renderer
         DngRect? gainArea = null,
         int gainOffsetX = 0,
         int gainOffsetY = 0,
-        RgbTableTransform? rgbBackground = null,
+        MaskedRgbTablesApplier? rgbTables = null,
         DngVector? cameraWhite = null)
     {
         ArgumentNullException.ThrowIfNull(stage3);
@@ -337,7 +337,7 @@ public static class Stage3Renderer
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
                                                 native, lookTable, overrange,
                                                 gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
-                                                System.Math.Pow(2.0, baselineExposure), rgbBackground,
+                                                System.Math.Pow(2.0, baselineExposure), rgbTables,
                                                 cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
@@ -646,7 +646,7 @@ public static class Stage3Renderer
         int gainOffsetX,
         int gainOffsetY,
         double gainExposure,
-        RgbTableTransform? rgbBackground,
+        MaskedRgbTablesApplier? rgbTables,
         DngVector cameraWhite,
         int tileEdge) : IAreaTask
     {
@@ -788,7 +788,7 @@ public static class Stage3Renderer
                 }
 
                 // Background RGB table: after the tone curve, before the output matrix (dng_render.cpp).
-                rgbBackground?.Apply(ref pr, ref pg, ref pb, 1.0, overrange);
+                rgbTables?.Apply(ref pr, ref pg, ref pb, py, px, overrange);
 
                 or = _b00 * pr + _b01 * pg + _b02 * pb;
                 og = _b10 * pr + _b11 * pg + _b12 * pb;

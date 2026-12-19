@@ -18,8 +18,12 @@
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
 
 - `profile-rgb-tables` — Partly done: the parser, the 3D transform, the background table
-  (G5–G7) and semantic masks (G8) are in. Still open: masked compositing (G9), a native check on
-  synthetic fixtures (G10), and writing both tags (G11).
+  (G5–G7), semantic masks (G8) and masked compositing (G9, masks on the render grid) are in.
+  Still open: a native check on synthetic fixtures (G10), and writing both tags (G11).
+- `mask-resample` — Masks on a different grid from the render (for example half-resolution)
+  are skipped and reported in `SkippedMasks`. Native resamples them to the Stage 3 bounds with
+  `dng_host::ResampleImage` (bicubic, `dng_resample.cpp` fixed-point path) in
+  `ResizeSemanticMasksToMatchStage3`. Port that, then add the half-resolution test.
 - `gpu-gain-map-rgb-tables` — The GPU backend declines gain maps and RGB tables. Decided
   2026-12-18: implement them on GPU (plan Task 11).
 - `cct-robertson-low-temp` **[low priority]** — `CctRobertson`'s extended low-temperature path
@@ -152,6 +156,7 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `dcp-calibration-signature-writeback` | The profile keeps the ProfileCalibrationSignature text (`CalibrationSignatureText`) as well as its fingerprint, and the writer emits it, so a `.dcp` round-trips its signature. Test: `Dcp_signature_text_round_trips_through_the_writer` (failed to compile before the change). Plan Task 6. |
 | `golden-stage-diff` | `GoldenStagePixelDiffTests` compares managed Stage 1, 2 and 3 with native for samples 04–14, all passing. Sample 03 is covered by `GoldenBayerDiffTests` (stage 3, exact to 0.000024). Samples 01 and 02 are excluded on purpose: their stage TIFFs are about 360 MB each. Their coverage comes from the tag-level and JXL decoder tests. Closed 2026-12-18. |
 | `semantic-masks` | `SemanticMaskReader` reads every SubIFD with NewSubFileType SemanticMask: name (0xCD2E), instance ID (0xCD30), MaskSubArea (0xCD38, origin and whole-image size, native order), pixels as Float32 0..1. Unnamed masks are skipped; more than `MaxSemanticMasks` throws. `PreparedNegative.SemanticMasks` carries them. 5 tests plus a Prepare test; all pass. Not yet checked against native `dng_validate` (G10 does that). Plan Task 8 (G8). |
+| `masked-rgb-table-compositing` | `MaskedRgbTablesApplier` applies the profile's RGB tables per pixel after the tone curve, as native `ProcessRGBTables`: pairing by name (first mask of a name), the unnamed background, sequential mode (background weight 1 - min(1, sum of masks)), and weighted-sum mode (`RefMaskedRGBTables32`). Masks must be on the uncropped render grid; others are skipped and reported. 8 tests pass; the full suite passes with goldens. Crop-alignment test and native check follow in G10. Plan Task 9 (G9). |
 | `out-of-gamut-bright-band` | Re-measured against native on `19_synthetic_outofgamut_red` (64×64 saturated red ramp): mean ΔE 0.009, p99 0.247, edge band 0.031, after the `13ee5c1` clip and pin. Pinned as a regression test. The original generator was scratch-only, so the exact earlier band is not reproduced. Plan Task 2. |
 | `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
 | `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |

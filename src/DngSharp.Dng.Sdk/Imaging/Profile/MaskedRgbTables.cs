@@ -93,6 +93,10 @@ public sealed class MaskedRgbTables
     private const int MinDivisions = 2;
     private const int MaxDivisions = 32;
 
+    /// <summary>Builds a set of RGB tables in memory (for example for a profile edited in code).</summary>
+    public static MaskedRgbTables Create(RgbTableComposite composite, IReadOnlyList<RgbTable> tables) =>
+        new(composite, tables);
+
     internal MaskedRgbTables(RgbTableComposite composite, IReadOnlyList<RgbTable> tables)
     {
         CompositeMethod = composite;

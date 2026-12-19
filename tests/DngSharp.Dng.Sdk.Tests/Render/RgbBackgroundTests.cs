@@ -46,6 +46,10 @@ public class RgbBackgroundTests
         return new RgbTable("", 2, RgbTablePixelType.UInt16, RgbTableGamma.Linear, RgbTablePrimaries.ProPhoto, RgbTableGamut.Clip, s, []);
     }
 
+    /// <summary>An applier holding one unnamed (background) table and no masks.</summary>
+    private static MaskedRgbTablesApplier BackgroundOnly(RgbTable table) =>
+        new(MaskedRgbTables.Create(RgbTableComposite.WeightedSum, [table]), [], new DngRect(0, 0, 1, 1));
+
     // A table whose nodes hold their own (linear) positions: identity on in-range colour.
     private static RgbTable Grid(int d, string name)
     {
@@ -70,11 +74,11 @@ public class RgbBackgroundTests
         var plain = Out(Stage3Renderer.Render(input, DngMatrix.Identity3x3(), 0.0, nativeSdrTone: true));
 
         var constant = Out(Stage3Renderer.Render(input, DngMatrix.Identity3x3(), 0.0, nativeSdrTone: true,
-            rgbBackground: new RgbTableTransform(Constant(0.2, 0.4, 0.6))));
+            rgbTables: BackgroundOnly(Constant(0.2, 0.4, 0.6))));
         Assert.NotEqual(plain.R, constant.R, 3);
 
         var identity = Out(Stage3Renderer.Render(input, DngMatrix.Identity3x3(), 0.0, nativeSdrTone: true,
-            rgbBackground: new RgbTableTransform(Grid(2, ""))));
+            rgbTables: BackgroundOnly(Grid(2, ""))));
         Assert.Equal(plain.R, identity.R, 3);
         Assert.Equal(plain.G, identity.G, 3);
         Assert.Equal(plain.B, identity.B, 3);

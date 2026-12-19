@@ -314,7 +314,7 @@ public static class DngRenderer
         return new RenderInputs(camToXyz, baselineExposure, hueSatMap, ramp, exposureTone,
             curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred,
             gainMap, n.UncroppedBounds, n.CropOffsetX + n.Stage3OriginX, n.CropOffsetY + n.Stage3OriginY,
-            BackgroundTable(profile),
+            MaskedTables(profile, n),
             Stage3Renderer.ResolveCameraWhite(profile, n.Shared));
     }
 
@@ -342,7 +342,7 @@ public static class DngRenderer
             gainArea: inp.GainArea,
             gainOffsetX: inp.GainOffsetX,
             gainOffsetY: inp.GainOffsetY,
-            rgbBackground: inp.RgbBackground,
+            rgbTables: inp.RgbTables,
             cameraWhite: inp.CameraWhite);
     }
 
@@ -416,11 +416,18 @@ public static class DngRenderer
         return entry is not null && entry.GetScalarUInt(stream.BigEndian) != 0;
     }
 
-    /// <summary>The background RGB table of a profile (an RGBTables entry with no mask name), or null.</summary>
-    private static RgbTableTransform? BackgroundTable(DngCameraProfile? profile)
+    /// <summary>
+    /// The profile's masked RGB tables applied to the render, or null when there are none to apply.
+    /// The masks are on the uncropped frame, as native positions them (the ActiveArea, relative to its origin).
+    /// Render pixels arrive in absolute uncropped coordinates, so the offsets move them to that origin.
+    /// </summary>
+    private static MaskedRgbTablesApplier? MaskedTables(DngCameraProfile? profile, PreparedNegative n)
     {
-        var table = profile?.RgbTables?.Tables.FirstOrDefault(t => string.IsNullOrEmpty(t.SemanticName));
-        return table is null ? null : new RgbTableTransform(table);
+        if (profile?.RgbTables is not { } tables) return null;
+        var frame = n.UncroppedBounds;
+        var grid = new DngRect(0, 0, (int)frame.H, (int)frame.W);
+        var applier = new MaskedRgbTablesApplier(tables, n.SemanticMasks, grid, rowOffset: -frame.T, colOffset: -frame.L);
+        return applier.IsNop ? null : applier;
     }
 
     /// <summary>

@@ -22,5 +22,5 @@ public sealed record RenderInputs(
     DngSharp.Dng.Sdk.Primitives.DngRect GainArea,
     int GainOffsetX,
     int GainOffsetY,
-    RgbTableTransform? RgbBackground,
+    MaskedRgbTablesApplier? RgbTables,
     DngVector? CameraWhite = null);
