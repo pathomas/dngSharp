@@ -131,48 +131,82 @@ app.MapPost("/fit-wb/{id}", (string id) =>
 app.MapPost("/profile/{id}/load", (string id, OpenRequest req) =>
 {
     if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
-    if (string.IsNullOrWhiteSpace(req.Path) || !File.Exists(req.Path))
+    // An empty path clears the loaded .dcp: the edits then start from the file's own profile again.
+    if (string.IsNullOrWhiteSpace(req.Path))
+    {
+        session.LoadBase(null);
+        return Results.Ok(new { name = (string?)null });
+    }
+    if (!File.Exists(req.Path))
         return Results.BadRequest(new { error = ".dcp file not found" });
-    using var stream = DngFileStream.OpenRead(req.Path);
-    var profile = DcpProfileReader.Read(stream);
-    session.LoadBase(profile);
-    return Results.Ok(new { name = profile.Name });
+    try
+    {
+        using var stream = DngFileStream.OpenRead(req.Path);
+        var profile = DcpProfileReader.Read(stream);
+        session.LoadBase(profile);
+        return Results.Ok(new { name = profile.Name });
+    }
+    catch (Exception ex) when (ex is IOException or InvalidDataException or DngSharp.Dng.Sdk.Errors.DngException)
+    {
+        return Results.BadRequest(new { error = "not a readable .dcp: " + ex.Message });
+    }
 });
 
 app.MapPost("/export/{id}", (string id, ExportRequest req) =>
 {
     if (!sessions.TryGetValue(id, out var session)) return Results.NotFound();
     if (string.IsNullOrWhiteSpace(req.Path)) return Results.BadRequest(new { error = "path is required" });
-    var dir = Path.GetDirectoryName(Path.GetFullPath(req.Path));
+    string full;
+    try { full = Path.GetFullPath(req.Path); }
+    catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
+    {
+        return Results.BadRequest(new { error = "invalid path" });
+    }
+    var dir = Path.GetDirectoryName(full);
     if (dir is null || !Directory.Exists(dir)) return Results.BadRequest(new { error = "folder does not exist" });
+    if (Directory.Exists(full)) return Results.BadRequest(new { error = "path is a folder" });
+    if (!string.IsNullOrEmpty(session.SourcePath) &&
+        string.Equals(full, Path.GetFullPath(session.SourcePath), StringComparison.OrdinalIgnoreCase))
+        return Results.BadRequest(new { error = "refusing to overwrite the source file" });
+    try
+    {
+        return WriteExport(session, req.Kind, full);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        return Results.BadRequest(new { error = "could not write the file: " + ex.Message });
+    }
+});
 
-    switch (req.Kind)
+static IResult WriteExport(Session session, string kind, string path)
+{
+    switch (kind)
     {
         case "dcp":
         {
             var tuned = session.TunedProfile();
             if (tuned is null) return Results.BadRequest(new { error = "no profile to save" });
-            using var ds = new DngStream(File.Create(req.Path), bigEndian: false);
+            using var ds = new DngStream(File.Create(path), bigEndian: false);
             DcpProfileWriter.Write(ds, tuned, bigEndian: false);
-            return Results.Ok(new { saved = req.Path });
+            return Results.Ok(new { saved = path });
         }
         case "json":
-            File.WriteAllText(req.Path, System.Text.Json.JsonSerializer.Serialize(new { exposureOffset = session.Edits.ExposureOffset }));
-            return Results.Ok(new { saved = req.Path });
+            File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(new { exposureOffset = session.Edits.ExposureOffset }));
+            return Results.Ok(new { saved = path });
         case "dng":
         {
             var tuned = session.TunedProfile();
             if (tuned is null || string.IsNullOrEmpty(session.SourcePath)) return Results.BadRequest(new { error = "no DNG to copy" });
             using var src = DngFileStream.OpenRead(session.SourcePath);
             var container = DngContainer.Parse(src);
-            using var dest = new DngStream(File.Create(req.Path), container.Header.BigEndian);
+            using var dest = new DngStream(File.Create(path), container.Header.BigEndian);
             DngCopier.Copy(src, container, dest, tuned);
-            return Results.Ok(new { saved = req.Path });
+            return Results.Ok(new { saved = path });
         }
         default:
             return Results.BadRequest(new { error = "kind must be dcp, json or dng" });
     }
-});
+}
 
 app.Run();
 
@@ -246,7 +280,7 @@ sealed class Session
     /// The profile a loaded .dcp provides in place of the file's own (null: the file's profile).
     private DngCameraProfile? _baseProfile;
 
-    public void LoadBase(DngCameraProfile profile)
+    public void LoadBase(DngCameraProfile? profile)
     {
         lock (_gate)
         {
