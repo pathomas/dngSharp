@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "f574497",
-  "head_subject": "Fail the no-goldens case when DNG_GOLDEN_REQUIRED=1",
-  "commits_on_branch": 78,
-  "updated": "2026-12-18T21:22:07-08:00",
+  "head": "2dc2888",
+  "head_subject": "Record decisions D2-D4: trace approved, GPU parity, CCT later",
+  "commits_on_branch": 80,
+  "updated": "2026-12-18T21:28:09-08:00",
   "tests": {
     "sdk": {
-      "passed": 855,
+      "passed": 856,
       "failed": 0,
       "skipped": 0
     },

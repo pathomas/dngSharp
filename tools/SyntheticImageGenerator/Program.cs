@@ -20,6 +20,7 @@ string outDir = "synthetic";
 var sizes = new List<int>();
 bool bigEndian = false;
 bool goldenOpcodes = false;
+bool goldenOutOfGamut = false;
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -33,6 +34,9 @@ for (int i = 0; i < args.Length; i++)
             break;
         case "--golden-opcodes":
             goldenOpcodes = true;
+            break;
+        case "--golden-outofgamut":
+            goldenOutOfGamut = true;
             break;
         case "--size":
             while (i + 1 < args.Length && int.TryParse(args[i + 1], out int size))
@@ -54,6 +58,12 @@ for (int i = 0; i < args.Length; i++)
 if (goldenOpcodes)
 {
     WriteGoldenOpcodeFixtures();
+    return 0;
+}
+
+if (goldenOutOfGamut)
+{
+    WriteGoldenOutOfGamutFixture();
     return 0;
 }
 
@@ -166,6 +176,36 @@ static void WriteGoldenOpcodeFixtures()
             });
         });
 
+    string dngPath = Path.Combine(dir, "sample.dng");
+    File.WriteAllBytes(dngPath, dng);
+    Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
+}
+
+// ── Golden out-of-gamut fixture (--golden-outofgamut) ───────────────────
+//
+// A 64x64 LinearRaw DNG whose red ramps from 0 to full scale while green and blue
+// stay fixed. Saturated red pushes the camera-to-ProPhoto result outside the output
+// gamut, where native's clip and pin decide the green and blue output. Written to
+// tests/golden/19_synthetic_outofgamut_red/sample.dng; capture the native render with
+//   dng_validate -tif tests\golden\19_synthetic_outofgamut_red\rendered.tif ...\sample.dng
+static void WriteGoldenOutOfGamutFixture()
+{
+    string repoRoot = FindRepoRoot();
+    string dir = Path.Combine(repoRoot, "tests", "golden", "19_synthetic_outofgamut_red");
+    Directory.CreateDirectory(dir);
+
+    const int width = 64, height = 64;
+    var pixels = new ushort[width * height * 3];
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = (y * width + x) * 3;
+            pixels[i] = (ushort)Math.Round(65535.0 * x / (width - 1)); // R ramp, saturating at the right edge
+            pixels[i + 1] = 20000;                                      // G fixed
+            pixels[i + 2] = 4000;                                       // B fixed
+        }
+
+    byte[] dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, width, height, planes: 3, bigEndian: false);
     string dngPath = Path.Combine(dir, "sample.dng");
     File.WriteAllBytes(dngPath, dng);
     Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
