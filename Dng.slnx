@@ -15,6 +15,7 @@
     <Project Path="tests/DngSharp.Dng.Sdk.Tests/DngSharp.Dng.Sdk.Tests.csproj" />
   </Folder>
   <Folder Name="/tools/">
+    <Project Path="tools/ProfileCompare/ProfileCompare.csproj" />
     <Project Path="tools/SyntheticImageGenerator/SyntheticImageGenerator.csproj" />
   </Folder>
 </Solution>
