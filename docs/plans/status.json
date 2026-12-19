@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "cfa4632",
-  "head_subject": "Review fixes for masked RGB table compositing (G9)",
-  "commits_on_branch": 95,
-  "updated": "2026-12-18T23:28:55-08:00",
+  "head": "b7c30ff",
+  "head_subject": "Native check of masked RGB tables on synthetic fixtures (G10)",
+  "commits_on_branch": 96,
+  "updated": "2026-12-18T23:38:49-08:00",
   "tests": {
     "sdk": {
-      "passed": 894,
+      "passed": 901,
       "failed": 0,
       "skipped": 0
     },

@@ -1,0 +1,189 @@
+using System.Buffers.Binary;
+using DngSharp.Dng.Sdk.Codecs;
+using DngSharp.Dng.Sdk.Container;
+using DngSharp.Dng.Sdk.Imaging.Profile;
+using DngSharp.Dng.Sdk.IO;
+using DngSharp.Dng.Sdk.Pipeline;
+using DngSharp.Dng.Sdk.Render;
+using DngSharp.Dng.Sdk.Tests.TestImages;
+using DngSharp.Dng.Sdk.Tiff;
+using DngSharp.Dng.Sdk.Writer;
+using Xunit;
+
+namespace DngSharp.Dng.Sdk.Tests.Imaging.Profile;
+
+/// <summary>
+/// G11: a profile's gain table map (ProfileGainTableMap2) and RGB tables (RGBTables) are written to
+/// a .dcp and read back. The writer emits what the reader reads, in either byte order.
+/// </summary>
+public class ProfileTablesWriteTests
+{
+    /// <summary>A two-point Float32 gain map (gains 1 and 3), as in GainMapActiveAreaOriginTests.</summary>
+    private static GainTableMap GainMap(bool bigEndian)
+    {
+        var tag = new byte[80 + 2 * 4];
+        var span = tag.AsSpan();
+        if (bigEndian)
+        {
+            BinaryPrimitives.WriteUInt32BigEndian(span[0..], 1);
+            BinaryPrimitives.WriteUInt32BigEndian(span[4..], 2);
+            BinaryPrimitives.WriteDoubleBigEndian(span[8..], 1.0);
+            BinaryPrimitives.WriteDoubleBigEndian(span[16..], 1.0);
+            BinaryPrimitives.WriteUInt32BigEndian(span[40..], 1);
+            BinaryPrimitives.WriteUInt32BigEndian(span[64..], 3);
+            BinaryPrimitives.WriteSingleBigEndian(span[68..], 1f);
+            BinaryPrimitives.WriteSingleBigEndian(span[72..], 1f);
+            BinaryPrimitives.WriteSingleBigEndian(span[76..], 4f);
+            BinaryPrimitives.WriteSingleBigEndian(span[80..], 1f);
+            BinaryPrimitives.WriteSingleBigEndian(span[84..], 3f);
+        }
+        else
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(span[0..], 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(span[4..], 2);
+            BinaryPrimitives.WriteDoubleLittleEndian(span[8..], 1.0);
+            BinaryPrimitives.WriteDoubleLittleEndian(span[16..], 1.0);
+            BinaryPrimitives.WriteUInt32LittleEndian(span[40..], 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(span[64..], 3);
+            BinaryPrimitives.WriteSingleLittleEndian(span[68..], 1f);
+            BinaryPrimitives.WriteSingleLittleEndian(span[72..], 1f);
+            BinaryPrimitives.WriteSingleLittleEndian(span[76..], 4f);
+            BinaryPrimitives.WriteSingleLittleEndian(span[80..], 1f);
+            BinaryPrimitives.WriteSingleLittleEndian(span[84..], 3f);
+        }
+        return GainTableMap.Parse(tag, version2: true, bigEndian)!;
+    }
+
+    private static RgbTable Table(string name)
+    {
+        var s = new ushort[2 * 2 * 2 * 3];
+        for (int i = 0; i < s.Length; i++) s[i] = (ushort)(i * 1000);
+        return new RgbTable(name, 2, RgbTablePixelType.UInt16, RgbTableGamma.Srgb, RgbTablePrimaries.Srgb,
+            RgbTableGamut.Clip, s, []);
+    }
+
+    private static DngCameraProfile Profile(bool bigEndian)
+    {
+        var profile = new DngCameraProfile { Name = "Tables" };
+        profile.Illuminants.Add(new CalibrationIlluminant
+        {
+            Kelvin = 6504,
+            ColorMatrix = DngSharp.Dng.Sdk.Math.DngMatrix.Matrix3x3(0.5, 0, 0, 0, 1, 0, 0, 0, 1.25),
+        });
+        profile.SetGainMap(GainTableSource.CameraProfileIfd, GainMap(bigEndian));
+        profile.RgbTables = MaskedRgbTables.Create(RgbTableComposite.Sequential, [Table(""), Table("sky")]);
+        return profile;
+    }
+
+    private static DngCameraProfile RoundTrip(DngCameraProfile profile, bool bigEndian)
+    {
+        var memory = new MemoryStream();
+        using (var ds = new DngStream(memory, bigEndian, leaveOpen: true))
+            DcpProfileWriter.Write(ds, profile, bigEndian);
+        return DcpProfileReader.Read(DngMemoryStream.Wrap(memory.ToArray()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Gain_map_and_rgb_tables_round_trip_through_a_dcp(bool bigEndian)
+    {
+        var read = RoundTrip(Profile(bigEndian), bigEndian);
+
+        Assert.NotNull(read.GainMap);
+        Assert.Equal(2, read.GainMap!.PointsH);
+        Assert.Equal(1f, read.GainMap.Entry(0, 0, 0));
+        Assert.Equal(3f, read.GainMap.Entry(0, 1, 0));
+
+        Assert.NotNull(read.RgbTables);
+        Assert.Equal(RgbTableComposite.Sequential, read.RgbTables!.CompositeMethod);
+        Assert.Equal(2, read.RgbTables.Tables.Count);
+        Assert.Equal("sky", read.RgbTables.Tables[1].SemanticName);
+        Assert.Equal(Table("").Samples, read.RgbTables.Tables[0].Samples);
+    }
+
+    [Fact]
+    public void A_profile_without_the_tables_writes_neither_tag()
+    {
+        var profile = new DngCameraProfile { Name = "Plain" };
+        profile.Illuminants.Add(new CalibrationIlluminant
+        {
+            Kelvin = 6504,
+            ColorMatrix = DngSharp.Dng.Sdk.Math.DngMatrix.Matrix3x3(1, 0, 0, 0, 1, 0, 0, 0, 1),
+        });
+
+        var read = RoundTrip(profile, bigEndian: false);
+
+        Assert.Null(read.GainMap);
+        Assert.Null(read.RgbTables);
+    }
+
+    [Fact]
+    public void Copy_with_rgb_tables_raises_a_version_1_4_file_to_1_6()
+    {
+        var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
+        var profile = Profile(bigEndian: false);
+
+        var copy = Copy(dng, profile);
+        using var stream = DngMemoryStream.Wrap(copy);
+        var container = DngContainer.Parse(stream);
+        var version = container.TopLevelIfds[0].Find(DngTagCode.DNGVersion)!;
+        var bytes = CameraProfileReader.ReadTagBytes(stream, version).Span;
+
+        Assert.Equal(new byte[] { 1, 6, 0, 0 }, bytes.ToArray());
+        Assert.NotNull(StripReader.ReadStage1(stream, container, Registry()).CameraProfile?.RgbTables);
+    }
+
+    [Fact]
+    public void Copy_with_rgb_tables_keeps_a_newer_version()
+    {
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[64 * 64 * 3], 64, 64, planes: 3,
+            dngVersion: new byte[] { 1, 7, 0, 0 });
+
+        var copy = Copy(dng, Profile(bigEndian: false));
+        using var stream = DngMemoryStream.Wrap(copy);
+        var container = DngContainer.Parse(stream);
+        var bytes = CameraProfileReader.ReadTagBytes(stream, container.TopLevelIfds[0].Find(DngTagCode.DNGVersion)!).Span;
+
+        Assert.Equal(new byte[] { 1, 7, 0, 0 }, bytes.ToArray());
+    }
+
+    [Fact]
+    public void Copy_of_sample_05_renders_identically_without_a_replacement()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        var sample = Path.Combine(root, "dng_sdk_1_7_1", "sample_files", "05_PGTM2_unsigned8.dng");
+        if (!File.Exists(sample)) return;
+
+        var original = File.ReadAllBytes(sample);
+        var copy = Copy(original, replace: null);
+
+        Assert.Equal(Render(original), Render(copy));
+    }
+
+    private static byte[] Render(byte[] dng)
+    {
+        using var stream = DngMemoryStream.Wrap(dng);
+        var container = DngContainer.Parse(stream);
+        var prepared = DngRenderer.Prepare(stream, container, Registry());
+        return DngRenderer.RenderRgb8(prepared, new RenderSettings());
+    }
+
+    private static CodecRegistry Registry()
+    {
+        var r = new CodecRegistry();
+        r.Register(new DngSharp.Dng.Sdk.Codecs.UncompressedDecoder());
+        r.Register(new DngSharp.Dng.Sdk.Codecs.DeflateDecoder());
+        return r;
+    }
+
+    private static byte[] Copy(byte[] dng, DngCameraProfile? replace)
+    {
+        using var src = DngMemoryStream.Wrap(dng);
+        var container = DngContainer.Parse(src);
+        var memory = new MemoryStream();
+        using (var dest = new DngStream(memory, container.Header.BigEndian, leaveOpen: true))
+            DngCopier.Copy(src, container, dest, replace);
+        return memory.ToArray();
+    }
+}

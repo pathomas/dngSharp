@@ -60,6 +60,10 @@ public static class DngCopier
         new TiffWriter(bigEndian).Write(dest, ifds);
     }
 
+    /// <summary>True for a DNGVersion (major, minor, patch, build) below 1.6.</summary>
+    private static bool IsBelow16(ReadOnlySpan<byte> v) =>
+        v.Length >= 2 && (v[0] < 1 || (v[0] == 1 && v[1] < 6));
+
     private static TiffIfdToWrite BuildIfd(DngStream source, DngStream dest, TiffIfd src, bool bigEndian, bool bigTiff, DngCameraProfile? replaceProfile)
     {
         var dst = new TiffIfdToWrite();
@@ -114,6 +118,14 @@ public static class DngCopier
                     Payload = ReadOnlyMemory<byte>.Empty,
                     SubIfds = nested,
                 });
+                continue;
+            }
+
+            // RGBTables is a DNG 1.6 tag. A copy that carries it must say it is at least 1.6; a newer version stays.
+            if (replaceProfile?.RgbTables is not null && e.Tag == DngTagCode.DNGVersion
+                && IsBelow16(CameraProfileReader.ReadTagBytes(source, e).Span))
+            {
+                dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, [1, 6, 0, 0]));
                 continue;
             }
 

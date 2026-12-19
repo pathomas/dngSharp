@@ -36,7 +36,7 @@ public static class DngBackwardVersion
             v = Max(v, DngVersion.V1_5_0);
 
         // 1.6.0.0 — semantic masks, third calibration illuminant
-        if (inputs.HasSemanticMask || inputs.IlluminantCount >= 3)
+        if (inputs.HasSemanticMask || inputs.HasRgbTables || inputs.IlluminantCount >= 3)
             v = Max(v, DngVersion.V1_6_0);
 
         // 1.7.0.0 — JPEG XL compression, ProfileGainTableMap2, ProfileDynamicRange, ImageStats, ImageSequenceInfo
@@ -72,6 +72,9 @@ public sealed class DngBackwardVersionInputs
     public bool HasSemanticMask { get; set; }
     public int IlluminantCount { get; set; }
     public bool HasProfileGainTableMap2 { get; set; }
+
+    /// <summary>A profile with RGBTables (DNG 1.6).</summary>
+    public bool HasRgbTables { get; set; }
     public bool HasHdrProfile { get; set; }
     public bool HasImageStats { get; set; }
     public bool HasImageSequenceInfo { get; set; }

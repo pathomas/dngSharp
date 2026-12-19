@@ -81,6 +81,8 @@ public static class CameraProfileWriter
             list.Add(TagBuilder.SRationalArray(DngTagCode.BaselineExposureOffset, [profile.BaselineExposureOffset], bigEndian, Denominator));
         if (profile.GainMap is { } gainMap && profile.GainTableSource != GainTableSource.RawIfdLegacy)
             list.Add(TagBuilder.Undefined(DngTagCode.ProfileGainTableMap2, gainMap.ToBytes(version2: true, bigEndian)));
+        if (profile.RgbTables is { } rgbTables)
+            list.Add(TagBuilder.Undefined(DngTagCode.RGBTables, rgbTables.ToBytes(bigEndian)));
         if (profile.DynamicRange != ProfileDynamicRange.StandardDynamicRange)
             list.Add(DynamicRangeEntry(profile, bigEndian));
         if (profile.DefaultBlackRender != DefaultBlackRender.Auto)

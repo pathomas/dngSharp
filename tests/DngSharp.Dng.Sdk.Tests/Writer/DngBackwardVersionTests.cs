@@ -90,4 +90,11 @@ public class DngBackwardVersionTests
         };
         Assert.Equal(DngVersion.V1_7_1, DngBackwardVersion.Compute(inputs));
     }
+
+    [Fact]
+    public void Rgb_tables_need_1_6()
+    {
+        var v = DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasRgbTables = true });
+        Assert.Equal(DngVersion.V1_6_0, v);
+    }
 }
