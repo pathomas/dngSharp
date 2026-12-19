@@ -1,0 +1,77 @@
+using DngSharp.Dng.Sdk.Color;
+
+namespace DngSharp.Dng.Sdk.Render;
+
+/// <summary>
+/// Fits profile adjustments to a reference image (compare tool T2). The fit minimises the mean CIEDE2000
+/// between the render and the reference, over the pixels of the render.
+/// </summary>
+public static class ProfileFit
+{
+    /// <summary>
+    /// Mean CIEDE2000 between two interleaved RGB8 images of the same size, in sRGB (D65).
+    /// </summary>
+    public static double MeanDeltaE(byte[] a, byte[] b)
+    {
+        ArgumentNullException.ThrowIfNull(a);
+        ArgumentNullException.ThrowIfNull(b);
+        if (a.Length != b.Length) throw new ArgumentException("images differ in size");
+        int n = a.Length / 3;
+        if (n == 0) return 0.0;
+
+        double sum = 0.0;
+        for (int i = 0; i < n; i++)
+        {
+            int k = i * 3;
+            sum += CieLab.DeltaE2000(
+                CieLab.FromSrgb8(a[k], a[k + 1], a[k + 2]),
+                CieLab.FromSrgb8(b[k], b[k + 1], b[k + 2]));
+        }
+        return sum / n;
+    }
+
+    /// <summary>
+    /// The exposure offset (stops) that makes the render of <paramref name="negative"/> closest to
+    /// <paramref name="reference"/>, found by golden-section search over [<paramref name="low"/>,
+    /// <paramref name="high"/>]. The search assumes the error is unimodal in the offset over that range.
+    /// <paramref name="reference"/> must be the same size as the render of <paramref name="negative"/>.
+    /// </summary>
+    public static double FitExposureOffset(PreparedNegative negative, byte[] reference, double low = -2.0, double high = 2.0, int iterations = 40)
+    {
+        ArgumentNullException.ThrowIfNull(negative);
+        ArgumentNullException.ThrowIfNull(reference);
+        if (negative.Profile is null) return 0.0;
+
+        double Error(double offset)
+        {
+            var edited = new ProfileEdits(offset).Apply(negative.Profile);
+            var rgb = DngRenderer.RenderRgb8(negative, new RenderSettings(ProfileOverride: edited));
+            return MeanDeltaE(rgb, reference);
+        }
+
+        const double invPhi = 0.61803398874989484;
+        double a = low, b = high;
+        double c = b - invPhi * (b - a), d = a + invPhi * (b - a);
+        double fc = Error(c), fd = Error(d);
+        for (int i = 0; i < iterations; i++)
+        {
+            if (fc < fd)
+            {
+                b = d;
+                d = c;
+                fd = fc;
+                c = b - invPhi * (b - a);
+                fc = Error(c);
+            }
+            else
+            {
+                a = c;
+                c = d;
+                fc = fd;
+                d = a + invPhi * (b - a);
+                fd = Error(d);
+            }
+        }
+        return (a + b) / 2;
+    }
+}
