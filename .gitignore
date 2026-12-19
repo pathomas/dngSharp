@@ -51,3 +51,6 @@ Thumbs.db
 
 # Native dng_validate renders written locally by the golden diff (not committed).
 tests/golden/*/rendered.tif
+
+# Reference DNG/JPEG pairs for the profile compare tool (local only, not committed).
+tests/testdata/
