@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "820c8a4",
-  "head_subject": "Note ExtraCameraProfiles as a low-priority TODO (not read; not needed for the default render)",
-  "commits_on_branch": 89,
-  "updated": "2026-12-18T22:41:38-08:00",
+  "head": "ba9cd0c",
+  "head_subject": "Close golden-stage-diff; reorder the remaining plan",
+  "commits_on_branch": 90,
+  "updated": "2026-12-18T22:42:56-08:00",
   "tests": {
     "sdk": {
       "passed": 865,

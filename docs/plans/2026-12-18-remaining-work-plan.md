@@ -66,8 +66,7 @@ Task 15 T4 profile in and out
 
 Tasks 2 and 3 are independent. If Task 3 is blocked, carry on with Task 4 and record the block in `remaining-work.md`.
 
-**Reordered 2026-12-18 (after Tasks 1–6 were done):** housekeeping first (close `golden-stage-diff`, closed, see TODO Done), then the compare tool Tasks 12–13 (T1–T2), then Tasks 14–15 (T3–T4), then the RGB tables (Tasks 7–10), then GPU gain map and RGB tables (Task 11), then the CCT low-temperature port (low priority). Reason: the compare tool is the original goal, and the RGB-table and GPU work doesn't change any sample's result.
-
+**Reordered 2026-12-18 (after Tasks 1–6 were done):** housekeeping first (close `golden-stage-diff`, closed, see TODO Done). Then the RGB tables (Tasks 7–10), then GPU gain map and RGB tables (Task 11), then the compare tool T1–T2 (Tasks 12–13), then T4 (profile in and out, the smaller piece), then T3 (native renderer in the tool, Task 14), then the CCT low-temperature port (low priority), then `ExtraCameraProfiles` (low priority, in TODO).
 ---
 
 ## Task 1: Housekeeping and the dashboard
