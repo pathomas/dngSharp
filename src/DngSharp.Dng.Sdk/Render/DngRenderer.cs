@@ -60,6 +60,12 @@ public sealed class PreparedNegative
 
     /// <summary>Stage 3 origin (sensor coordinates) inside the gain frame, row.</summary>
     public int Stage3OriginY { get; init; }
+
+    /// <summary>
+    /// Semantic masks of the file, as read (file order, full-size mask images). Resampling to the render
+    /// area happens in the masked RGB-table applier, not here.
+    /// </summary>
+    public IReadOnlyList<SemanticMask> SemanticMasks { get; init; } = [];
 }
 
 /// <summary>Per-render options. Does not affect <see cref="PreparedNegative"/>.</summary>
@@ -215,6 +221,7 @@ public static class DngRenderer
             CropOffsetY = cropOffsetY,
             Stage3OriginX = stage3OriginX,
             Stage3OriginY = stage3OriginY,
+            SemanticMasks = SemanticMaskReader.ReadAll(stream, container, registry, host),
         };
     }
 

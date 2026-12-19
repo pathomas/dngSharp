@@ -14,8 +14,8 @@
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
 
-- `profile-rgb-tables` — Partly done: the parser, the 3D transform and the background table
-  are in (G5–G7). Still open: semantic masks (G8), masked compositing (G9), a native check on
+- `profile-rgb-tables` — Partly done: the parser, the 3D transform, the background table
+  (G5–G7) and semantic masks (G8) are in. Still open: masked compositing (G9), a native check on
   synthetic fixtures (G10), and writing both tags (G11).
 - `gpu-gain-map-rgb-tables` — The GPU backend declines gain maps and RGB tables. Decided
   2026-12-18: implement them on GPU (plan Task 11).
@@ -148,6 +148,7 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `sample-04-unskipped` | Sample 04 passes without a skip: mean ΔE 0.003, p99 0.005, max 0.662 (1000×1000). Native renders with the IFD 0 profile ("PGTM Example"), so the `ExtraCameraProfiles` gain map is not used by the default render. No `ExtraCameraProfiles` TODO was needed. Plan Task 5. |
 | `dcp-calibration-signature-writeback` | The profile keeps the ProfileCalibrationSignature text (`CalibrationSignatureText`) as well as its fingerprint, and the writer emits it, so a `.dcp` round-trips its signature. Test: `Dcp_signature_text_round_trips_through_the_writer` (failed to compile before the change). Plan Task 6. |
 | `golden-stage-diff` | `GoldenStagePixelDiffTests` compares managed Stage 1, 2 and 3 with native for samples 04–14, all passing. Sample 03 is covered by `GoldenBayerDiffTests` (stage 3, exact to 0.000024). Samples 01 and 02 are excluded on purpose: their stage TIFFs are about 360 MB each. Their coverage comes from the tag-level and JXL decoder tests. Closed 2026-12-18. |
+| `semantic-masks` | `SemanticMaskReader` reads every SubIFD with NewSubFileType SemanticMask: name (0xCD2E), instance ID (0xCD30), MaskSubArea (0xCD38, origin and whole-image size, native order), pixels as Float32 0..1. Unnamed masks are skipped; more than `MaxSemanticMasks` throws. `PreparedNegative.SemanticMasks` carries them. 5 tests plus a Prepare test; all pass. Not yet checked against native `dng_validate` (G10 does that). Plan Task 8 (G8). |
 | `out-of-gamut-bright-band` | Re-measured against native on `19_synthetic_outofgamut_red` (64×64 saturated red ramp): mean ΔE 0.009, p99 0.247, edge band 0.031, after the `13ee5c1` clip and pin. Pinned as a regression test. The original generator was scratch-only, so the exact earlier band is not reproduced. Plan Task 2. |
 | `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
 | `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |

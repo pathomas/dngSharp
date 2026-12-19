@@ -213,6 +213,21 @@ public static class StripReader
         return image;
     }
 
+    /// <summary>
+    /// Reads the pixels of one image IFD (for example a semantic mask), in the IFD's own
+    /// pixel type. The caller converts the type.
+    /// </summary>
+    public static SimpleImage ReadIfdPixels(
+        DngStream stream,
+        TiffIfd ifd,
+        bool bigEndian,
+        CodecRegistry registry,
+        DngHost? host = null)
+    {
+        var (image, _, _, _) = ReadRawIfdImage(stream, ifd, bigEndian, registry, host);
+        return image;
+    }
+
     // ── Strips ───────────────────────────────────────────────────────────────
 
     private static void ReadStrips(

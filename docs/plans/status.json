@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "ba9cd0c",
-  "head_subject": "Close golden-stage-diff; reorder the remaining plan",
-  "commits_on_branch": 90,
-  "updated": "2026-12-18T22:42:56-08:00",
+  "head": "8975b89",
+  "head_subject": "Reorder the remaining plan: RGB tables and GPU parity first",
+  "commits_on_branch": 91,
+  "updated": "2026-12-18T22:50:04-08:00",
   "tests": {
     "sdk": {
-      "passed": 865,
+      "passed": 871,
       "failed": 0,
       "skipped": 0
     },
