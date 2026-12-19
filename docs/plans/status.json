@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "b829346",
-  "head_subject": "Record the sample 03 tile-edge copy in native's warp (measured; port not valid yet)",
-  "commits_on_branch": 75,
-  "updated": "2026-12-18T21:20:38-08:00",
+  "head": "f574497",
+  "head_subject": "Fail the no-goldens case when DNG_GOLDEN_REQUIRED=1",
+  "commits_on_branch": 78,
+  "updated": "2026-12-18T21:22:07-08:00",
   "tests": {
     "sdk": {
       "passed": 855,

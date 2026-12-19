@@ -17,10 +17,6 @@
 - `sample-03-trace-build-approval` — The native trace build of `dng_filter_warp::ProcessArea`
   is assumed to fall under the VS 2026 approval given for libjxl. Confirm with the user before
   building. If the build needs anything else (an install, a new SDK), stop and ask.
-- `gradient-dng-fixed-filenames` — `GradientDngTests` writes fixed file names; a known flake
-  source. Use unique temp names per test run.
-- `golden-parallel-exit-111` — `GoldenParallelPipelineTests` exited 111 once. Probably the
-  shared patch-list race fixed in `3760787`; not proven. Reproduce it or confirm the fix.
 
 ### Color-profile remaining items
 
@@ -167,6 +163,8 @@ Skip and document samples requiring unimplemented opcodes.
 | `golden-artifacts-missing` | Goldens are local artifacts; README and `capture.ps1` corrected; F13 |
 | `golden-rendered-diff` | `GoldenRenderedDiffTests` — ΔE2000 mean / p99 per sample; F13 |
 | `profile-gain-table-map` | Gain table map parsed (G1), read (G2), applied in render (G3), matches native on samples 05–08 (G4) |
+| `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
+| `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |
 | `golden-missing-not-listed` | Samples without a golden or source are not listed; `DNG_GOLDEN_REQUIRED=1` lists all and fails them; a clean checkout gets one "(no goldens present)" case (plan Task 1, this commit) |
 
 ---
