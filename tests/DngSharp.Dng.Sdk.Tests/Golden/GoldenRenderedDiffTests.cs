@@ -29,8 +29,6 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
     private static readonly Dictionary<string, string> Skip = new()
     {
         ["04_PGTM2_per_profile"] = "per-profile gain table map in ExtraCameraProfiles (not read)",
-        ["12_ImageStats_WeightedAverage"] = "mean dE 1.49 with a look table (36x8x16) and HueSatMap (90x30) in use; under investigation",
-        ["13_ImageStats_Several"] = "mean dE 1.49 with a look table (36x8x16) and HueSatMap (90x30) in use; under investigation",
     };
 
     private const long LargeFileBytes = 50L * 1024 * 1024;

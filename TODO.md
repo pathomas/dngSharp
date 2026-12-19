@@ -13,8 +13,6 @@
 - `profile-rgb-tables` — Partly done: the parser, the 3D transform and the background table
   are in (G5–G7). Still open: semantic masks (G8), masked compositing (G9), a native check on
   synthetic fixtures (G10), and writing both tags (G11).
-- `sample-12-13-look-hsm` — Samples 12 and 13 (mean ΔE 1.49) are skipped in the golden tests.
-  Look table (36×8×16) and HueSatMap (90×30) are both in use. Not diagnosed. Plan Task 4.
 - `extra-camera-profiles` — Sample 04 uses a per-profile gain map in `ExtraCameraProfiles`
   (0xC6F5), which is not read. Plan Task 5 decides whether it is in scope.
 - `dcp-calibration-signature-writeback` — `DcpProfileWriter` cannot write the calibration
@@ -154,6 +152,7 @@ Skip and document samples requiring unimplemented opcodes.
 | `golden-rendered-diff` | `GoldenRenderedDiffTests` — ΔE2000 mean / p99 per sample; F13 |
 | `profile-gain-table-map` | Gain table map parsed (G1), read (G2), applied in render (G3), matches native on samples 05–08 (G4) |
 | `sample-03-warp-tile-window` | The warp clamps each source sample to its own tile's source area (native `dng_filter_warp::ProcessArea`), with tiles laid out as the area task lays them out, and the warp runs on the ActiveArea frame. Traced with a native build of `dng_validate` (scratch copy, MSVC, `/MT`). Stage 3 for sample 03 now matches native: 0 samples above 1/256, max 0.000024 (was 149,188 above 1/256 before the port). Render: mean ΔE 0.022, p99 0.555 (was 0.527 and 3.005). Plan Task 3. |
+| `sample-12-13-unskipped` | Samples 12 and 13 pass without a skip: mean ΔE 0.318, p99 0.935, max 1.733 (3000×2000). The old "mean dE 1.49" skip reason predates the ShadowScale, camera-clip and warp fixes. Probe with the look table and HueSatMap removed in turn: removing either makes it worse (no look table: mean 1.791; no HueSatMap: 3.647), so both tables are needed and right. Plan Task 4. |
 | `out-of-gamut-bright-band` | Re-measured against native on `19_synthetic_outofgamut_red` (64×64 saturated red ramp): mean ΔE 0.009, p99 0.247, edge band 0.031, after the `13ee5c1` clip and pin. Pinned as a regression test. The original generator was scratch-only, so the exact earlier band is not reproduced. Plan Task 2. |
 | `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
 | `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |

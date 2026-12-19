@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "b97d19a",
-  "head_subject": "Port the warp's per-tile source clamp; warp the ActiveArea",
-  "commits_on_branch": 83,
-  "updated": "2026-12-18T22:01:00-08:00",
+  "head": "53dc394",
+  "head_subject": "Keep the stage-3 origin absolute when the warp crop re-bases it",
+  "commits_on_branch": 84,
+  "updated": "2026-12-18T22:12:52-08:00",
   "tests": {
     "sdk": {
       "passed": 863,
