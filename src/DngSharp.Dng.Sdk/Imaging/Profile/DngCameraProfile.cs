@@ -24,6 +24,9 @@ public sealed class DngCameraProfile
     /// <summary>
     /// The ProfileCalibrationSignature text as read (tag 0xC6F4). <see cref="CalibrationSignature"/>
     /// is its fingerprint, so the text is kept here to write it back unchanged.
+    /// <para>The writer emits the text only. A profile that sets <see cref="CalibrationSignature"/> without
+    /// this text writes no signature tag, and the fingerprint cannot be turned back into text. Set both, as
+    /// the readers do.</para>
     /// </summary>
     public string CalibrationSignatureText { get; set; } = string.Empty;
 

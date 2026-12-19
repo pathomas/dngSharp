@@ -1,13 +1,13 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "77f9494",
-  "head_subject": "Unskip sample 04: native renders it with the IFD 0 profile",
-  "commits_on_branch": 86,
-  "updated": "2026-12-18T22:23:18-08:00",
+  "head": "254b02c",
+  "head_subject": "Write back the ProfileCalibrationSignature text",
+  "commits_on_branch": 87,
+  "updated": "2026-12-18T22:32:49-08:00",
   "tests": {
     "sdk": {
-      "passed": 864,
+      "passed": 865,
       "failed": 0,
       "skipped": 0
     },

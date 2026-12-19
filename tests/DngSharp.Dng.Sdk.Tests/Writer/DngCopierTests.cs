@@ -1,6 +1,7 @@
 using DngSharp.Dng.Sdk.Codecs;
 using DngSharp.Dng.Sdk.Container;
 using DngSharp.Dng.Sdk.Color;
+using DngSharp.Dng.Sdk.Hashing;
 using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.IO;
 using DngSharp.Dng.Sdk.Math;
@@ -88,6 +89,27 @@ public class DngCopierTests
         Assert.Equal(0.5, m[0, 0], 4);
         Assert.Equal(1.25, m[2, 2], 4);
         Assert.Equal("Replaced", read.Name);
+    }
+
+    [Fact]
+    public void Replace_profile_writes_the_calibration_signature_text()
+    {
+        var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
+        var replacement = new DngCameraProfile { Name = "Signed", CalibrationSignatureText = "SIG-A" };
+        replacement.Illuminants.Add(new CalibrationIlluminant
+        {
+            Kelvin = 6504,
+            ColorMatrix = DngMatrix.Matrix3x3(0.5, 0, 0, 0, 1, 0, 0, 0, 1.25),
+        });
+
+        var copy = Copy(dng, replacement);
+        using var stream = DngMemoryStream.Wrap(copy);
+        var container = DngContainer.Parse(stream);
+        var read = StripReader.ReadStage1(stream, container, Registry()).CameraProfile;
+
+        Assert.NotNull(read);
+        Assert.Equal("SIG-A", read!.CalibrationSignatureText);
+        Assert.Equal(DngFingerprint.MD5("SIG-A"u8), read.CalibrationSignature);
     }
 
     [Fact]
