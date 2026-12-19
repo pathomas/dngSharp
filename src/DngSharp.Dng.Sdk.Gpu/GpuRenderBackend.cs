@@ -24,7 +24,6 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
         if (profile is null) return true;
         if (profile.DynamicRange == ProfileDynamicRange.HighDynamicRange) return false;
         if (profile.LookTable is not null) return false;
-        if (DngRenderer.EffectiveGainMap(n, s) is not null) return false;
         if (profile.RgbTables is not null) return false;
         if (profile.HueSatMapEncoding != ProfileTableEncoding.Linear) return false;
         return true;
@@ -46,7 +45,11 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
             NativeSdrTone: true,
             Ramp: inp.Ramp,
             ExposureTone: inp.ExposureTone,
-            CameraWhite: inp.CameraWhite);
+            CameraWhite: inp.CameraWhite,
+            GainMap: inp.GainMap,
+            GainFrame: inp.GainArea,
+            GainOffsetX: inp.GainOffsetX,
+            GainOffsetY: inp.GainOffsetY);
 
         var linear = pipeline.Render(n.Stage3, render);
         return DngRenderer.Quantize8(linear, n.Mask);

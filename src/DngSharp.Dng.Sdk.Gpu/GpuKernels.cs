@@ -62,6 +62,26 @@ public struct RenderParams
     public int HueDivisions;
     public int SatDivisions;
     public int ValDivisions;
+
+    /// <summary>Gain table map (ProfileGainTableMap), applied after the HueSatMap and before exposure (native order).</summary>
+    public int HasGain;
+    public int GainPointsV;
+    public int GainPointsH;
+    public int GainTables;
+    public float GainSpacingV;
+    public float GainSpacingH;
+    public float GainOriginV;
+    public float GainOriginH;
+    public float GainGamma;
+    public float GainW0, GainW1, GainW2, GainW3, GainW4;
+    /// <summary>The map's frame: the uncropped Stage 3 bounds, in absolute coordinates.</summary>
+    public float GainFrameTop;
+    public float GainFrameLeft;
+    public float GainFrameHeight;
+    public float GainFrameWidth;
+    /// <summary>Absolute position of the render window's (0,0) pixel in the uncropped frame.</summary>
+    public int GainOffsetX;
+    public int GainOffsetY;
 }
 
 /// <summary>Per-launch parameters for <see cref="GpuKernels.ToneMap"/> and <see cref="GpuKernels.GammaQuantize"/>.</summary>
@@ -212,6 +232,7 @@ public static class GpuKernels
         ArrayView<float> hsm,        // 3 floats per entry; length 0 → none
         ArrayView<float> curveIn,    // tone-curve control-point inputs; length 0 → none
         ArrayView<float> curveOut,
+        ArrayView<float> gain,       // gain table map entries (decoded gains); length 0 → none
         RenderParams p)
     {
         int row = i / p.CropWidth;
@@ -238,6 +259,10 @@ public static class GpuKernels
         // HasHueSatMap = the ProPhoto split is active. HSV only when a table is given.
         if (p.HasHueSatMap != 0 && hsm.Length > 0)
             ApplyHueSatMap(hsm, p, ref or, ref og, ref ob);
+
+        // Gain table map: after the HueSatMap, before exposure (native dng_render order; CPU Stage3Renderer.Transform).
+        if (p.HasGain != 0 && gain.Length > 0)
+            ApplyGainGpu(gain, p, ref or, ref og, ref ob, col + p.GainOffsetX, row + p.GainOffsetY);
 
         if (p.NativeTone != 0)
         {
@@ -316,6 +341,56 @@ public static class GpuKernels
         r = MapTone(r, mx, mn, tmx, tmn);
         g = MapTone(g, mx, mn, tmx, tmn);
         b = MapTone(b, mx, mn, tmx, tmn);
+    }
+
+    /// <summary>
+    /// Gain table map, per pixel (mirrors <c>GainTableMapApplier.Apply</c> on the CPU, native
+    /// <c>RefBaselineProfileGainTableMap</c>): the weight from the pixel's levels picks a table entry,
+    /// and the gain is a trilinear blend of the grid cell around the pixel. SDR: the result is clamped to 0..1.
+    /// </summary>
+    private static void ApplyGainGpu(ArrayView<float> e, RenderParams p, ref float r, ref float g, ref float b, int x, int y)
+    {
+        float min = XMath.Min(r, XMath.Min(g, b));
+        float max = XMath.Max(r, XMath.Max(g, b));
+        float weight = p.GainW0 * r + p.GainW1 * g + p.GainW2 * b + p.GainW3 * min + p.GainW4 * max;
+        weight *= p.ExposureScale;
+        weight = XMath.IsFinite(weight) ? XMath.Clamp(weight, 0f, 1f) : 0f;
+        if (p.GainGamma != 1f) weight = XMath.Pow(weight, p.GainGamma);
+
+        int tableLimit = p.GainTables - 1;
+        float weightScaled = weight * p.GainTables;
+        int w0 = XMath.Clamp((int)weightScaled, 0, tableLimit);
+        int w1 = XMath.Min(w0 + 1, tableLimit);
+        float wf = weightScaled - w0;
+
+        // Normalised position in the uncropped frame, at the pixel centre.
+        float u = (x + 0.5f - p.GainFrameLeft) / p.GainFrameWidth;
+        float v = (y + 0.5f - p.GainFrameTop) / p.GainFrameHeight;
+        float xMap = XMath.Clamp((u - p.GainOriginH) / p.GainSpacingH, 0f, p.GainPointsH - 1f);
+        float yMap = XMath.Clamp((v - p.GainOriginV) / p.GainSpacingV, 0f, p.GainPointsV - 1f);
+        int x0 = (int)xMap;
+        int x1 = XMath.Min(x0 + 1, p.GainPointsH - 1);
+        int y0 = (int)yMap;
+        int y1 = XMath.Min(y0 + 1, p.GainPointsV - 1);
+        float xf = xMap - x0;
+        float yf = yMap - y0;
+
+        // Entry index: (row * PointsH + col) * NumTablePoints + table, as GainTableMap.Entry.
+        int rowStride = p.GainPointsH * p.GainTables;
+        int i00 = y0 * rowStride + x0 * p.GainTables;
+        int i01 = y0 * rowStride + x1 * p.GainTables;
+        int i10 = y1 * rowStride + x0 * p.GainTables;
+        int i11 = y1 * rowStride + x1 * p.GainTables;
+
+        float g00 = e[i00 + w0] + (e[i00 + w1] - e[i00 + w0]) * wf;
+        float g01 = e[i01 + w0] + (e[i01 + w1] - e[i01 + w0]) * wf;
+        float g10 = e[i10 + w0] + (e[i10 + w1] - e[i10 + w0]) * wf;
+        float g11 = e[i11 + w0] + (e[i11 + w1] - e[i11 + w0]) * wf;
+        float gain = (g00 + (g01 - g00) * xf) + ((g10 + (g11 - g10) * xf) - (g00 + (g01 - g00) * xf)) * yf;
+
+        r = XMath.Clamp(r * gain, 0f, 1f);
+        g = XMath.Clamp(g * gain, 0f, 1f);
+        b = XMath.Clamp(b * gain, 0f, 1f);
     }
 
     /// <summary>Native dng_render ramp (dng_function_exposure_ramp::Evaluate), per channel.</summary>

@@ -27,8 +27,8 @@
   are skipped and reported in `SkippedMasks`. Native resamples them to the Stage 3 bounds with
   `dng_host::ResampleImage` (bicubic, `dng_resample.cpp` fixed-point path) in
   `ResizeSemanticMasksToMatchStage3`. Port that, then add the half-resolution test.
-- `gpu-gain-map-rgb-tables` — The GPU backend declines gain maps and RGB tables. Decided
-  2026-12-18: implement them on GPU (plan Task 11).
+- `gpu-rgb-tables` — The GPU backend still declines masked RGB tables. The gain map is on the
+  GPU (see Done). Decided 2026-12-18: implement the RGB tables on GPU too (plan Task 11).
 - `cct-robertson-low-temp` **[low priority]** — `CctRobertson`'s extended low-temperature path
   is not ported. Native has it off by default. Decided 2026-12-18: add later, not now.
 
@@ -162,6 +162,7 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `masked-rgb-table-compositing` | `MaskedRgbTablesApplier` applies the profile's RGB tables per pixel after the tone curve, as native `ProcessRGBTables`: pairing by name (first mask of a name), the unnamed background, sequential mode (background weight 1 - min(1, sum of masks)), and weighted-sum mode (`RefMaskedRGBTables32`). Masks must be on the uncropped render grid; others are skipped and reported. 8 tests pass; the full suite passes with goldens. Crop-alignment test and native check follow in G10. Plan Task 9 (G9). |
 | `rgb-tables-native-check` | Three synthetic DNG 1.6 fixtures (`--golden-rgbtables`): 16 background, 17 weighted sum, 18 sequential, each with RGBTables and (17, 18) two masks on the image grid. Native reads the tables (`dng_validate -v`). Managed vs native: 16 mean ΔE 0.018 max 1.232; 17 mean 0.008 max 0.886; 18 mean 0.011 max 1.058. Without the tables the mean is 31–42 ΔE, so the tables matter. Thresholds from the plan (mean ≤ 0.5, max ≤ 2.0). `MaskedRgbTables.ToBytes` writes the tag. Plan Task 10 (G10). |
 | `profile-rgb-tables` | Finished (plan Tasks 7–10, G5–G11): parser, 3D transform, background table, semantic masks, masked compositing, native check on synthetic fixtures, and writing the tag. `ProfileTablesWriteTests` round-trips the gain map and RGB tables through a `.dcp` in both byte orders; a copy with an RGB-table replacement raises DNGVersion to at least 1.6; `DngBackwardVersion` requires 1.6 for RGB tables; a copy of sample 05 without a replacement renders byte-identical. Open follow-ups: `mask-resample`, `mask-crop-alignment-test`. Plan Task 10 (G11). |
+| `gpu-gain-map` | The GPU kernel applies the profile's gain table map (ProfileGainTableMap) after the HueSatMap and before exposure, as the CPU does (`ApplyGainGpu` mirrors `GainTableMapApplier`). `GpuRenderBackend` no longer declines a gain map. `Gpu_matches_cpu_with_a_gain_map`: CPU and GPU agree within 2 codes, and the map changes more than 10% of the codes. Full suite with goldens: 903 SDK, 37 GPU. Plan Task 11 (gain-map part). |
 | `out-of-gamut-bright-band` | Re-measured against native on `19_synthetic_outofgamut_red` (64×64 saturated red ramp): mean ΔE 0.009, p99 0.247, edge band 0.031, after the `13ee5c1` clip and pin. Pinned as a regression test. The original generator was scratch-only, so the exact earlier band is not reproduced. Plan Task 2. |
 | `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
 | `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |

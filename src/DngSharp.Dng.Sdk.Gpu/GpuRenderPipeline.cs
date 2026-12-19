@@ -1,3 +1,4 @@
+using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Imaging;
 using DngSharp.Dng.Sdk.Imaging.Raw;
 using DngSharp.Dng.Sdk.Math;
@@ -26,6 +27,10 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="Ramp">Exposure ramp (native dng_function_exposure_ramp); replaces the plain exposure scale when set.</param>
 /// <param name="ExposureTone">Negative-exposure darkening applied inside the tone chain.</param>
 /// <param name="CameraWhite">Camera white per channel; camera values are clipped to it before the matrix (native). Null means no clip.</param>
+/// <param name="GainMap">Gain table map (ProfileGainTableMap), applied after the HueSatMap and before exposure. Null means none.</param>
+/// <param name="GainFrame">The map's frame: the uncropped Stage 3 bounds, in absolute coordinates. Required with <paramref name="GainMap"/>.</param>
+/// <param name="GainOffsetX">Absolute position of the render window's column 0 in the uncropped frame.</param>
+/// <param name="GainOffsetY">Absolute position of the render window's row 0 in the uncropped frame.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
@@ -36,7 +41,11 @@ public sealed record GpuRenderParams(
     bool NativeSdrTone = false,
     ExposureRamp? Ramp = null,
     ExposureTone? ExposureTone = null,
-    DngVector? CameraWhite = null);
+    DngVector? CameraWhite = null,
+    GainTableMap? GainMap = null,
+    DngRect? GainFrame = null,
+    int GainOffsetX = 0,
+    int GainOffsetY = 0);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -61,7 +70,7 @@ public sealed class GpuRenderPipeline : IDisposable
         ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams> _linearize;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams> _demosaic;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-        ArrayView<float>, RenderParams> _render;
+        ArrayView<float>, ArrayView<float>, RenderParams> _render;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams> _toneMap;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams> _gamma;
 
@@ -84,7 +93,7 @@ public sealed class GpuRenderPipeline : IDisposable
             ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams>(GpuKernels.Linearize);
         _demosaic = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams>(GpuKernels.Demosaic);
         _render = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-            ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
+            ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
         _toneMap = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams>(GpuKernels.ToneMap);
         _gamma = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams>(GpuKernels.GammaQuantize);
     }
@@ -403,12 +412,43 @@ public sealed class GpuRenderPipeline : IDisposable
             map.CopyTo(table);
         }
 
+        // Gain table map: the decoded entries, with the frame and offsets the CPU applier uses.
+        float[] gainEntries = [];
+        if (render.GainMap is { } gm)
+        {
+            p.HasGain = 1;
+            p.GainPointsV = gm.PointsV;
+            p.GainPointsH = gm.PointsH;
+            p.GainTables = gm.NumTablePoints;
+            p.GainSpacingV = (float)gm.SpacingV;
+            p.GainSpacingH = (float)gm.SpacingH;
+            p.GainOriginV = (float)gm.OriginV;
+            p.GainOriginH = (float)gm.OriginH;
+            p.GainGamma = gm.Gamma;
+            var w = gm.InputWeights;
+            p.GainW0 = w[0]; p.GainW1 = w[1]; p.GainW2 = w[2]; p.GainW3 = w[3]; p.GainW4 = w[4];
+            var frame = render.GainFrame ?? new DngRect(0, 0, srcH, srcW);
+            p.GainFrameTop = frame.T;
+            p.GainFrameLeft = frame.L;
+            p.GainFrameHeight = frame.H;
+            p.GainFrameWidth = frame.W;
+            p.GainOffsetX = render.GainOffsetX;
+            p.GainOffsetY = render.GainOffsetY;
+
+            gainEntries = new float[gm.PointsV * gm.PointsH * gm.NumTablePoints];
+            for (int v = 0; v < gm.PointsV; v++)
+                for (int h = 0; h < gm.PointsH; h++)
+                    for (int t = 0; t < gm.NumTablePoints; t++)
+                        gainEntries[(v * gm.PointsH + h) * gm.NumTablePoints + t] = gm.Entry(v, h, t);
+        }
+
         var (cin, cout) = SplitCurve(render.ToneCurve);
         using var tableBuf = UploadArray(table);
         using var cinBuf = UploadArray(cin);
         using var coutBuf = UploadArray(cout);
+        using var gainBuf = UploadArray(gainEntries);
 
-        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, p);
+        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, gainBuf.View, p);
         _acc.Synchronize();
     }
 

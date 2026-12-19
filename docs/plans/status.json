@@ -1,10 +1,10 @@
 {
   "title": "Color-profile plan",
   "branch": "feature/color-profile-fidelity",
-  "head": "e124c02",
-  "head_subject": "Write both tags: RGBTables in profiles, 1.6 for copies and backward version (G11)",
-  "commits_on_branch": 97,
-  "updated": "2026-12-18T23:44:19-08:00",
+  "head": "55d1ab2",
+  "head_subject": "Review fixes for G10 and G11",
+  "commits_on_branch": 98,
+  "updated": "2026-12-18T23:53:27-08:00",
   "tests": {
     "sdk": {
       "passed": 903,
@@ -12,7 +12,7 @@
       "skipped": 0
     },
     "gpu": {
-      "passed": 36,
+      "passed": 37,
       "failed": 0,
       "skipped": 0
     }

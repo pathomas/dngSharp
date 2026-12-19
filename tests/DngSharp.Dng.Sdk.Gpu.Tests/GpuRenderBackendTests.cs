@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using DngSharp.Dng.Sdk.Imaging;
 using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Math;
@@ -68,6 +69,60 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         for (int i = 0; i < cpu.Length; i++)
             max = System.Math.Max(max, System.Math.Abs(cpu[i] - dev[i]));
         Assert.True(max <= 2, $"max code difference {max}");
+    }
+
+    /// <summary>
+    /// A two-point gain map (horizontal gains 1 and 3) with two table entries, weights that pick
+    /// between them. Little-endian ProfileGainTableMap2, as <c>GainTableMap.Parse</c> reads it.
+    /// </summary>
+    private static GainTableMap GainMapFixture()
+    {
+        var tag = new byte[80 + 4 * 4];
+        var span = tag.AsSpan();
+        BinaryPrimitives.WriteUInt32LittleEndian(span[0..], 1);      // PointsV
+        BinaryPrimitives.WriteUInt32LittleEndian(span[4..], 2);      // PointsH
+        BinaryPrimitives.WriteDoubleLittleEndian(span[8..], 1.0);    // SpacingV
+        BinaryPrimitives.WriteDoubleLittleEndian(span[16..], 1.0);   // SpacingH
+        BinaryPrimitives.WriteUInt32LittleEndian(span[40..], 2);     // NumTablePoints
+        BinaryPrimitives.WriteSingleLittleEndian(span[44..], 0.3f);  // weights R, G, B, min, max
+        BinaryPrimitives.WriteSingleLittleEndian(span[48..], 0.6f);
+        BinaryPrimitives.WriteSingleLittleEndian(span[52..], 0.1f);
+        BinaryPrimitives.WriteUInt32LittleEndian(span[64..], 3);     // DataType: Float32
+        BinaryPrimitives.WriteSingleLittleEndian(span[68..], 1f);    // Gamma
+        BinaryPrimitives.WriteSingleLittleEndian(span[72..], 1f);    // GainMin
+        BinaryPrimitives.WriteSingleLittleEndian(span[76..], 4f);    // GainMax
+        float[] entries = [1f, 2f, 1.5f, 3f];                        // (h0,t0) (h0,t1) (h1,t0) (h1,t1)
+        for (int i = 0; i < entries.Length; i++)
+            BinaryPrimitives.WriteSingleLittleEndian(span[(80 + 4 * i)..], entries[i]);
+        return GainTableMap.Parse(tag, version2: true, bigEndian: false)!;
+    }
+
+    [Fact]
+    public void Gpu_matches_cpu_with_a_gain_map()
+    {
+        var profile = Profile(withCurve: true);
+        profile.SetGainMap(GainTableSource.Ifd0, GainMapFixture());
+        var n = Negative(profile);
+        var s = new RenderSettings();
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+
+        Assert.True(gpuBackend.CanRender(n, s));
+
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = gpuBackend.RenderRgb8(n, s);
+
+        int max = 0;
+        for (int i = 0; i < cpu.Length; i++)
+            max = System.Math.Max(max, System.Math.Abs(cpu[i] - dev[i]));
+        Assert.True(max <= 2, $"max code difference {max}");
+
+        // Guard: the map must change the render, or the comparison above proves nothing.
+        var plain = Profile(withCurve: true);
+        var without = new CpuRenderBackend().RenderRgb8(Negative(plain), s);
+        int changed = 0;
+        for (int i = 0; i < cpu.Length; i++)
+            if (System.Math.Abs(cpu[i] - without[i]) > 5) changed++;
+        Assert.True(changed > cpu.Length / 10, $"gain map changed only {changed} of {cpu.Length} codes");
     }
 
     [Fact]
