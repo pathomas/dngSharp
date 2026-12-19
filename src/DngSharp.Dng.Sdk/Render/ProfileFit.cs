@@ -1,4 +1,5 @@
 using DngSharp.Dng.Sdk.Color;
+using DngSharp.Dng.Sdk.Imaging.Profile;
 
 namespace DngSharp.Dng.Sdk.Render;
 
@@ -17,7 +18,7 @@ public static class ProfileFit
         ArgumentNullException.ThrowIfNull(b);
         if (a.Length != b.Length) throw new ArgumentException("images differ in size");
         int n = a.Length / 3;
-        if (n == 0) return 0.0;
+        if (n == 0) throw new ArgumentException("no pixels to compare", nameof(a));
 
         double sum = 0.0;
         for (int i = 0; i < n; i++)
@@ -41,6 +42,9 @@ public static class ProfileFit
         ArgumentNullException.ThrowIfNull(negative);
         ArgumentNullException.ThrowIfNull(reference);
         if (negative.Profile is null) return 0.0;
+        // An HDR profile renders linear light, which the sRGB comparison below would misread.
+        if (negative.Profile.DynamicRange == ProfileDynamicRange.HighDynamicRange)
+            throw new NotSupportedException("exposure fit is defined for SDR profiles only: the HDR render is linear light");
 
         double Error(double offset)
         {
