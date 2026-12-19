@@ -55,7 +55,3 @@ tests/golden/*/rendered.tif
 # Reference DNG/JPEG pairs for the profile compare tool (local only, not committed).
 tests/testdata/
 
-# Electron shell: installed packages and the NativeAOT library copied in by scripts/build-native.ps1.
-tools/ProfileCompareElectron/node_modules/
-tools/ProfileCompareElectron/native/
-tools/ProfileCompareElectron/native-publish/
