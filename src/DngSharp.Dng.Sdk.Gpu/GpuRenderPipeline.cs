@@ -31,6 +31,7 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="GainFrame">The map's frame: the uncropped Stage 3 bounds, in absolute coordinates. Required with <paramref name="GainMap"/>.</param>
 /// <param name="GainOffsetX">Absolute position of the render window's column 0 in the uncropped frame.</param>
 /// <param name="GainOffsetY">Absolute position of the render window's row 0 in the uncropped frame.</param>
+/// <param name="RgbTables">Masked RGB tables (from <c>MaskedRgbTablesApplier.GpuPlan</c>), applied after the tone curve. Null means none.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
@@ -45,7 +46,8 @@ public sealed record GpuRenderParams(
     GainTableMap? GainMap = null,
     DngRect? GainFrame = null,
     int GainOffsetX = 0,
-    int GainOffsetY = 0);
+    int GainOffsetY = 0,
+    MaskedRgbTablesGpuPlan? RgbTables = null);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -70,7 +72,7 @@ public sealed class GpuRenderPipeline : IDisposable
         ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams> _linearize;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams> _demosaic;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-        ArrayView<float>, ArrayView<float>, RenderParams> _render;
+        ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams> _render;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams> _toneMap;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams> _gamma;
 
@@ -93,7 +95,7 @@ public sealed class GpuRenderPipeline : IDisposable
             ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams>(GpuKernels.Linearize);
         _demosaic = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams>(GpuKernels.Demosaic);
         _render = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-            ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
+            ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
         _toneMap = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams>(GpuKernels.ToneMap);
         _gamma = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams>(GpuKernels.GammaQuantize);
     }
@@ -337,6 +339,69 @@ public sealed class GpuRenderPipeline : IDisposable
         }
     }
 
+    /// <summary>
+    /// Packs the masked RGB tables for the kernel: all samples concatenated, one metadata record per
+    /// table (<see cref="GpuKernels.RgbMetaStride"/> floats, the offsets are the GpuKernels.RgbMeta* constants),
+    /// and one mask plane per masked entry on the mask grid.
+    /// </summary>
+    private static void PackRgbTables(MaskedRgbTablesGpuPlan plan, DngRect frame, ref RenderParams p,
+        out float[] samples, out float[] meta, out float[] masks)
+    {
+        int count = plan.Entries.Count;
+        int stride = GpuKernels.RgbMetaStride;
+        int planeSize = plan.Width * plan.Height;
+
+        int totalSamples = 0;
+        int planes = 0;
+        foreach (var e in plan.Entries)
+        {
+            totalSamples += e.Table.Samples.Length;
+            if (e.Mask is not null) planes++;
+        }
+        samples = new float[totalSamples];
+        meta = new float[count * stride];
+        masks = new float[planes * planeSize];
+
+        int soff = 0, plane = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var e = plan.Entries[i];
+            var t = e.Table;
+            Array.Copy(t.Samples, 0, samples, soff, t.Samples.Length);
+
+            int mb = i * stride;
+            meta[mb + GpuKernels.RgbMetaDivisions] = t.Divisions;
+            meta[mb + GpuKernels.RgbMetaSampleOffset] = soff;
+            meta[mb + GpuKernels.RgbMetaGamma] = t.GammaKind;
+            meta[mb + GpuKernels.RgbMetaHasEncode] = t.HasEncode ? 1f : 0f;
+            for (int k = 0; k < 9; k++)
+            {
+                meta[mb + GpuKernels.RgbMetaEncode + k] = (float)t.Encode[k];
+                meta[mb + GpuKernels.RgbMetaDecode + k] = (float)t.Decode[k];
+            }
+            meta[mb + GpuKernels.RgbMetaHasDecode] = t.HasDecode ? 1f : 0f;
+            meta[mb + GpuKernels.RgbMetaExtendGamut] = t.ExtendGamut ? 1f : 0f;
+            meta[mb + GpuKernels.RgbMetaBackground] = e.Mask is null ? 1f : 0f;
+            meta[mb + GpuKernels.RgbMetaMaskPlane] = -1f;
+
+            if (e.Mask is { } mask)
+            {
+                Array.Copy(mask, 0, masks, plane * planeSize, planeSize);
+                meta[mb + GpuKernels.RgbMetaMaskPlane] = plane;
+                plane++;
+            }
+            soff += t.Samples.Length;
+        }
+
+        p.HasRgb = 1;
+        p.RgbSequential = plan.Sequential ? 1 : 0;
+        p.RgbCount = count;
+        p.RgbFrameTop = (int)frame.T;
+        p.RgbFrameLeft = (int)frame.L;
+        p.RgbWidth = plan.Width;
+        p.RgbHeight = plan.Height;
+    }
+
     private void RenderOnDevice(
         ArrayView<float> stage3, int srcW, int srcH, int cropL, int cropT, int cropW, int cropH,
         GpuRenderParams render, ArrayView<float> dst)
@@ -448,7 +513,15 @@ public sealed class GpuRenderPipeline : IDisposable
         using var coutBuf = UploadArray(cout);
         using var gainBuf = UploadArray(gainEntries);
 
-        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, gainBuf.View, p);
+        // Masked RGB tables: samples, per-table metadata and mask planes, on the mask grid (the uncropped frame).
+        float[] rgbSamples = [], rgbMeta = [], rgbMasks = [];
+        if (render.RgbTables is { } rgb)
+            PackRgbTables(rgb, render.GainFrame ?? new DngRect(0, 0, srcH, srcW), ref p, out rgbSamples, out rgbMeta, out rgbMasks);
+        using var rgbSamplesBuf = UploadArray(rgbSamples);
+        using var rgbMetaBuf = UploadArray(rgbMeta);
+        using var rgbMasksBuf = UploadArray(rgbMasks);
+
+        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, gainBuf.View, rgbSamplesBuf.View, rgbMetaBuf.View, rgbMasksBuf.View, p);
         _acc.Synchronize();
     }
 

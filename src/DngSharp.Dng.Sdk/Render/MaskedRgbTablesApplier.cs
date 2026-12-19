@@ -126,6 +126,28 @@ public sealed class MaskedRgbTablesApplier
     public bool IsNop => _background is null && _masked.Count == 0;
 
     /// <summary>
+    /// The same tables and masks as plain data for the GPU kernel. Sequential: every table in order.
+    /// Weighted sum: the masked tables, then the background. The GPU applies them as <see cref="Apply"/> does.
+    /// </summary>
+    public MaskedRgbTablesGpuPlan GpuPlan()
+    {
+        var entries = new List<MaskedRgbTablesGpuEntry>();
+        if (_sequential)
+        {
+            foreach (var e in _ordered)
+                entries.Add(new MaskedRgbTablesGpuEntry(e.Transform.GpuPlan(), e.Mask));
+        }
+        else
+        {
+            foreach (var e in _masked)
+                entries.Add(new MaskedRgbTablesGpuEntry(e.Transform.GpuPlan(), e.Mask));
+            if (_background is not null)
+                entries.Add(new MaskedRgbTablesGpuEntry(_background.GpuPlan(), null));
+        }
+        return new MaskedRgbTablesGpuPlan(_sequential, _width, (int)_frame.H, entries);
+    }
+
+    /// <summary>
     /// Applies the tables to one pixel. <paramref name="row"/> and <paramref name="col"/> are the
     /// coordinates the caller has, shifted by the offsets given to the constructor. Throws
     /// <see cref="ArgumentOutOfRangeException"/> when the shifted pixel lies outside the mask grid.

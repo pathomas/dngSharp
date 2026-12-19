@@ -1,3 +1,4 @@
+using DngSharp.Dng.Sdk.Pipeline;
 using System.Buffers.Binary;
 using DngSharp.Dng.Sdk.Imaging;
 using DngSharp.Dng.Sdk.Imaging.Profile;
@@ -123,6 +124,85 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         for (int i = 0; i < cpu.Length; i++)
             if (System.Math.Abs(cpu[i] - without[i]) > 5) changed++;
         Assert.True(changed > cpu.Length / 10, $"gain map changed only {changed} of {cpu.Length} codes");
+    }
+
+    /// <summary>A Float32 mask on the Stage 3 grid (W x H), values from <paramref name="f"/>(row, col).</summary>
+    private static SemanticMask Mask(string name, Func<int, int, float> f)
+    {
+        var img = new SimpleImage(new DngRect(0, 0, H, W), 1, PixelType.Float32);
+        var tile = img.GetTile(img.Bounds);
+        var floats = tile.AsTypedSpan<float>();
+        for (int r = 0; r < H; r++)
+            for (int c = 0; c < W; c++)
+                floats[(int)(tile.OffsetBytes(r, c, 0) / 4)] = f(r, c);
+        img.WriteTile(tile);
+        return new SemanticMask { Name = name, Image = img };
+    }
+
+    /// <summary>Masked RGB tables: a background table and two named tables, with masks on the Stage 3 grid.</summary>
+    private static DngCameraProfile RgbTablesProfile(RgbTableComposite composite)
+    {
+        var p = Profile(withCurve: true);
+        p.RgbTables = MaskedRgbTables.Create(composite,
+        [
+            Constant("", 0.2, 0.4, 0.6),
+            Constant("sky", 0.9, 0.1, 0.1),
+            Constant("person", 0.1, 0.8, 0.2),
+        ]);
+        return p;
+    }
+
+    private static RgbTable Constant(string name, double r, double g, double b)
+    {
+        var s = new ushort[17 * 17 * 17 * 3];
+        for (int i = 0; i < s.Length / 3; i++)
+        {
+            s[i * 3] = (ushort)System.Math.Round(r * 65535);
+            s[i * 3 + 1] = (ushort)System.Math.Round(g * 65535);
+            s[i * 3 + 2] = (ushort)System.Math.Round(b * 65535);
+        }
+        return new RgbTable(name, 17, RgbTablePixelType.UInt16, RgbTableGamma.Linear, RgbTablePrimaries.ProPhoto,
+            RgbTableGamut.Clip, s, []);
+    }
+
+    [Theory]
+    [InlineData(RgbTableComposite.WeightedSum)]
+    [InlineData(RgbTableComposite.Sequential)]
+    public void Gpu_matches_cpu_with_masked_rgb_tables(RgbTableComposite composite)
+    {
+        var n = Negative(RgbTablesProfile(composite));
+        n = new PreparedNegative
+        {
+            Stage3 = n.Stage3,
+            Shared = n.Shared,
+            Profile = n.Profile,
+            UncroppedBounds = new DngRect(0, 0, H, W),
+            SemanticMasks =
+            [
+                Mask("sky", (r, c) => c / (float)(W - 1)),
+                Mask("person", (r, c) => r / (float)(H - 1)),
+            ],
+        };
+        var s = new RenderSettings();
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+
+        Assert.True(gpuBackend.CanRender(n, s));
+
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = gpuBackend.RenderRgb8(n, s);
+
+        int max = 0;
+        for (int i = 0; i < cpu.Length; i++)
+            max = System.Math.Max(max, System.Math.Abs(cpu[i] - dev[i]));
+        Assert.True(max <= 2, $"max code difference {max}");
+
+        // Guard: the tables must change the render, or the comparison above proves nothing.
+        var plain = Negative(Profile(withCurve: true));
+        var without = new CpuRenderBackend().RenderRgb8(plain, s);
+        int changed = 0;
+        for (int i = 0; i < cpu.Length; i++)
+            if (System.Math.Abs(cpu[i] - without[i]) > 5) changed++;
+        Assert.True(changed > cpu.Length / 10, $"RGB tables changed only {changed} of {cpu.Length} codes");
     }
 
     [Fact]

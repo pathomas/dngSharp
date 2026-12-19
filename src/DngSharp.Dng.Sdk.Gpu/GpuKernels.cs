@@ -82,6 +82,17 @@ public struct RenderParams
     /// <summary>Absolute position of the render window's (0,0) pixel in the uncropped frame.</summary>
     public int GainOffsetX;
     public int GainOffsetY;
+
+    /// <summary>Masked RGB tables (after the tone curve, before the output matrix): 1 when present.</summary>
+    public int HasRgb;
+    public int RgbSequential;
+    /// <summary>Number of table entries in the metadata array.</summary>
+    public int RgbCount;
+    /// <summary>Mask grid origin (top, left) and width, in absolute uncropped coordinates; each mask plane is width x height.</summary>
+    public int RgbFrameTop;
+    public int RgbFrameLeft;
+    public int RgbWidth;
+    public int RgbHeight;
 }
 
 /// <summary>Per-launch parameters for <see cref="GpuKernels.ToneMap"/> and <see cref="GpuKernels.GammaQuantize"/>.</summary>
@@ -233,6 +244,9 @@ public static class GpuKernels
         ArrayView<float> curveIn,    // tone-curve control-point inputs; length 0 → none
         ArrayView<float> curveOut,
         ArrayView<float> gain,       // gain table map entries (decoded gains); length 0 → none
+        ArrayView<float> rgbSamples, // RGB table samples (normalised), all tables concatenated; length 0 → none
+        ArrayView<float> rgbMeta,    // RgbMetaStride floats per table entry (see RgbMeta* offsets)
+        ArrayView<float> rgbMasks,   // one RgbWidth x RgbHeight plane per masked entry; length 0 → none
         RenderParams p)
     {
         int row = i / p.CropWidth;
@@ -283,6 +297,14 @@ public static class GpuKernels
 
             if (curveIn.Length > 0)
                 RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut, p);
+
+            // Masked RGB tables: after the tone curve, before the output matrix (native order; CPU Stage3Renderer.Transform).
+            if (p.HasRgb != 0 && rgbMeta.Length > 0)
+            {
+                int localRow = row + p.GainOffsetY - p.RgbFrameTop;
+                int localCol = col + p.GainOffsetX - p.RgbFrameLeft;
+                ApplyRgbTablesGpu(rgbSamples, rgbMeta, rgbMasks, p, ref or, ref og, ref ob, localRow * p.RgbWidth + localCol);
+            }
 
             float pr = or, pg = og, pb = ob;
             or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
@@ -341,6 +363,255 @@ public static class GpuKernels
         r = MapTone(r, mx, mn, tmx, tmn);
         g = MapTone(g, mx, mn, tmx, tmn);
         b = MapTone(b, mx, mn, tmx, tmn);
+    }
+
+    // Metadata for one RGB table entry (floats). Keep in step with GpuRenderPipeline.PackRgbTables.
+    public const int RgbMetaStride = 32;
+    public const int RgbMetaDivisions = 0;
+    public const int RgbMetaSampleOffset = 1;
+    public const int RgbMetaGamma = 2;
+    public const int RgbMetaHasEncode = 3;
+    public const int RgbMetaEncode = 4;        // 9 floats, row-major
+    public const int RgbMetaHasDecode = 13;
+    public const int RgbMetaDecode = 14;       // 9 floats, row-major
+    public const int RgbMetaExtendGamut = 23;
+    public const int RgbMetaBackground = 24;
+    public const int RgbMetaMaskPlane = 25;    // index of the mask plane, or -1
+
+    /// <summary>
+    /// Masked RGB tables, per pixel: a port of <c>MaskedRgbTablesApplier.Apply</c> (SDR). Sequential:
+    /// each table in order, blended by its mask, the background taking 1 - min(1, sum of the masks).
+    /// Weighted sum: each masked table at full strength weighted by its mask, the background weighted by
+    /// 1 - min(1, sum), divided by the total weight (<c>RefMaskedRGBTables32</c>).
+    /// </summary>
+    private static void ApplyRgbTablesGpu(ArrayView<float> samples, ArrayView<float> meta, ArrayView<float> masks,
+        RenderParams p, ref float r, ref float g, ref float b, int maskIndex)
+    {
+        int planeSize = p.RgbWidth * p.RgbHeight;
+        if (p.RgbSequential != 0)
+        {
+            float maskSum = 0f;
+            for (int e = 0; e < p.RgbCount; e++)
+            {
+                int plane = (int)meta[e * RgbMetaStride + RgbMetaMaskPlane];
+                if (plane >= 0) maskSum += masks[plane * planeSize + maskIndex];
+            }
+            float background = 1f - XMath.Min(1f, maskSum);
+            for (int e = 0; e < p.RgbCount; e++)
+            {
+                int plane = (int)meta[e * RgbMetaStride + RgbMetaMaskPlane];
+                float m = plane >= 0 ? masks[plane * planeSize + maskIndex] : background;
+                ApplyRgbEntry(samples, meta, e, ref r, ref g, ref b, m);
+            }
+            return;
+        }
+
+        float mSum = 0f, sr = 0f, sg = 0f, sb = 0f;
+        for (int e = 0; e < p.RgbCount; e++)
+        {
+            int plane = (int)meta[e * RgbMetaStride + RgbMetaMaskPlane];
+            if (plane < 0) continue;
+            float m = masks[plane * planeSize + maskIndex];
+            mSum += m;
+            if (m <= 0f) continue;
+            float tr = r, tg = g, tb = b;
+            ApplyRgbEntry(samples, meta, e, ref tr, ref tg, ref tb, 1f);
+            sr += tr * m;
+            sg += tg * m;
+            sb += tb * m;
+        }
+
+        float bgWeight = 1f - XMath.Min(1f, mSum);
+        float br = r, bgv = g, bbv = b;
+        for (int e = 0; e < p.RgbCount; e++)
+            if (meta[e * RgbMetaStride + RgbMetaBackground] != 0f)
+                ApplyRgbEntry(samples, meta, e, ref br, ref bgv, ref bbv, 1f);
+        sr += br * bgWeight;
+        sg += bgv * bgWeight;
+        sb += bbv * bgWeight;
+
+        float norm = 1f / (mSum + bgWeight);
+        r = sr * norm;
+        g = sg * norm;
+        b = sb * norm;
+    }
+
+    /// <summary>One RGB table, SDR: a port of <c>RgbTableTransform.Apply</c> with overrange off.</summary>
+    private static void ApplyRgbEntry(ArrayView<float> samples, ArrayView<float> meta, int e,
+        ref float r, ref float g, ref float b, float m)
+    {
+        int mb = e * RgbMetaStride;
+        int d = (int)meta[mb + RgbMetaDivisions];
+        int soff = (int)meta[mb + RgbMetaSampleOffset];
+        int gamma = (int)meta[mb + RgbMetaGamma];
+        bool hasEncode = meta[mb + RgbMetaHasEncode] != 0f;
+        bool hasDecode = meta[mb + RgbMetaHasDecode] != 0f;
+        bool hasGamut = meta[mb + RgbMetaExtendGamut] != 0f;
+
+        float srcR = r, srcG = g, srcB = b;
+        r = RgbFinite(r);
+        g = RgbFinite(g);
+        b = RgbFinite(b);
+
+        float dR = 0f, dG = 0f, dB = 0f;
+        if (hasEncode)
+        {
+            float rr = RgbMat(meta, mb + RgbMetaEncode, 0, r, g, b);
+            float gg = RgbMat(meta, mb + RgbMetaEncode, 1, r, g, b);
+            float bb = RgbMat(meta, mb + RgbMetaEncode, 2, r, g, b);
+            r = RgbPin01(rr);
+            g = RgbPin01(gg);
+            b = RgbPin01(bb);
+            if (hasGamut)
+            {
+                dR = rr - r;
+                dG = gg - g;
+                dB = bb - b;
+            }
+        }
+
+        if (gamma != 0)
+        {
+            r = RgbGammaEncode(gamma, r);
+            g = RgbGammaEncode(gamma, g);
+            b = RgbGammaEncode(gamma, b);
+        }
+
+        RgbLookup(samples, soff, d, r, g, b, out float r0, out float g0, out float b0);
+        r = r0;
+        g = g0;
+        b = b0;
+
+        if (gamma != 0)
+        {
+            r = RgbGammaDecode(gamma, r);
+            g = RgbGammaDecode(gamma, g);
+            b = RgbGammaDecode(gamma, b);
+        }
+
+        if (hasEncode)
+        {
+            if (hasGamut)
+            {
+                r += dR;
+                g += dG;
+                b += dB;
+            }
+            if (hasDecode)
+            {
+                float rDst = RgbMat(meta, mb + RgbMetaDecode, 0, r, g, b);
+                float gDst = RgbMat(meta, mb + RgbMetaDecode, 1, r, g, b);
+                float bDst = RgbMat(meta, mb + RgbMetaDecode, 2, r, g, b);
+                r = RgbPin01(rDst);
+                g = RgbPin01(gDst);
+                b = RgbPin01(bDst);
+            }
+            else
+            {
+                r = RgbPin01(r);
+                g = RgbPin01(g);
+                b = RgbPin01(b);
+            }
+        }
+
+        // Mask blend against the input (native Lerp with the semantic mask).
+        r = srcR + m * (r - srcR);
+        g = srcG + m * (g - srcG);
+        b = srcB + m * (b - srcB);
+    }
+
+    private static float RgbMat(ArrayView<float> meta, int at, int row, float r, float g, float b) =>
+        meta[at + row * 3] * r + meta[at + row * 3 + 1] * g + meta[at + row * 3 + 2] * b;
+
+    private static float RgbFinite(float x) => XMath.IsFinite(x) ? XMath.Clamp(x, -1e30f, 1e30f) : 0f;
+
+    private static float RgbPin01(float x) => XMath.IsFinite(x) ? XMath.Clamp(x, 0f, 1f) : 0f;
+
+    /// <summary>Encoding gamma (<c>RgbTableTransform</c>): kinds as <c>RgbTableGpuPlan.Gamma*</c>.</summary>
+    private static float RgbGammaEncode(int kind, float x)
+    {
+        switch (kind)
+        {
+            case 1: // sRGB (Stage3Renderer.SrgbGamma of the pinned value)
+                {
+                    float v = RgbPin01(x);
+                    return v <= 0.0031308f ? 12.92f * v : 1.055f * XMath.Pow(v, 1f / 2.4f) - 0.055f;
+                }
+            case 2: return XMath.Pow(XMath.Max(x, 0f), 1f / 1.8f);
+            case 3: return XMath.Pow(XMath.Max(x, 0f), 1f / 2.2f);
+            case 4:
+                {
+                    float v = RgbPin01(x);
+                    return v < 0.018f ? 4.5f * v : 1.099f * XMath.Pow(v, 0.45f) - 0.099f;
+                }
+            default: return x;
+        }
+    }
+
+    /// <summary>Decoding gamma (<c>RgbTableTransform</c>): the inverse of <see cref="RgbGammaEncode"/>.</summary>
+    private static float RgbGammaDecode(int kind, float e)
+    {
+        switch (kind)
+        {
+            case 1:
+                {
+                    float v = RgbPin01(e);
+                    return v <= 0.04045f ? v / 12.92f : XMath.Pow((v + 0.055f) / 1.055f, 2.4f);
+                }
+            case 2: return XMath.Pow(XMath.Max(e, 0f), 1.8f);
+            case 3: return XMath.Pow(XMath.Max(e, 0f), 2.2f);
+            case 4:
+                {
+                    float v = RgbPin01(e);
+                    return v < 0.081f ? v / 4.5f : XMath.Pow((v + 0.099f) / 1.099f, 1f / 0.45f);
+                }
+            default: return e;
+        }
+    }
+
+    /// <summary>
+    /// Tetrahedral lookup (<c>RgbTableTransform.Lookup</c>): the fractions are sorted to pick one of six
+    /// tetrahedra. <paramref name="soff"/> is the table's first sample in <paramref name="s"/>.
+    /// </summary>
+    private static void RgbLookup(ArrayView<float> s, int soff, int d, float r, float g, float b,
+        out float r0, out float g0, out float b0)
+    {
+        float scale = d - 1;
+        int maxIndex = d - 2;
+        float rScaled = r * scale, gScaled = g * scale, bScaled = b * scale;
+        int ri = XMath.Clamp((int)rScaled, 0, maxIndex);
+        int gi = XMath.Clamp((int)gScaled, 0, maxIndex);
+        int bi = XMath.Clamp((int)bScaled, 0, maxIndex);
+        float rf = rScaled - ri, gf = gScaled - gi, bf = bScaled - bi;
+
+        const int e001 = 1;
+        int e010 = d;
+        int e100 = d * d;
+        int e011 = e010 + e001, e101 = e100 + e001, e110 = e100 + e010, e111 = e110 + e001;
+        int off1, off2;
+        float f1, f2, f3;
+        if (gf >= rf)
+        {
+            if (bf >= gf) { off1 = e001; off2 = e011; f1 = bf; f2 = gf; f3 = rf; }
+            else if (bf >= rf) { off1 = e010; off2 = e011; f1 = gf; f2 = bf; f3 = rf; }
+            else { off1 = e010; off2 = e110; f1 = gf; f2 = rf; f3 = bf; }
+        }
+        else
+        {
+            if (bf >= rf) { off1 = e001; off2 = e101; f1 = bf; f2 = rf; f3 = gf; }
+            else if (bf >= gf) { off1 = e100; off2 = e101; f1 = rf; f2 = bf; f3 = gf; }
+            else { off1 = e100; off2 = e110; f1 = rf; f2 = gf; f3 = bf; }
+        }
+
+        float w0 = 1f - f1, w1 = f1 - f2, w2 = f2 - f3;
+        int baseEntry = ri * e100 + gi * e010 + bi * e001;
+        int i0 = soff + baseEntry * 3;
+        int i1 = soff + (baseEntry + off1) * 3;
+        int i2 = soff + (baseEntry + off2) * 3;
+        int i3 = soff + (baseEntry + e111) * 3;
+        r0 = w0 * s[i0] + w1 * s[i1] + w2 * s[i2] + f3 * s[i3];
+        g0 = w0 * s[i0 + 1] + w1 * s[i1 + 1] + w2 * s[i2 + 1] + f3 * s[i3 + 1];
+        b0 = w0 * s[i0 + 2] + w1 * s[i1 + 2] + w2 * s[i2 + 2] + f3 * s[i3 + 2];
     }
 
     /// <summary>

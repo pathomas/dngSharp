@@ -19,12 +19,21 @@ public sealed class RgbTableTransform
     private readonly Func<double, double>? _encodeGamma;
     private readonly Func<double, double>? _decodeGamma;
     private readonly bool _extendGamut;
+    private readonly int _gammaKind;       // GammaKind codes, see RgbTableGpuPlan
 
     public RgbTableTransform(RgbTable table)
     {
         ArgumentNullException.ThrowIfNull(table);
         _table = table;
         _extendGamut = table.Gamut == RgbTableGamut.Extend;
+        _gammaKind = table.Gamma switch
+        {
+            RgbTableGamma.Srgb => RgbTableGpuPlan.GammaSrgb,
+            RgbTableGamma.Gamma18 => RgbTableGpuPlan.GammaPower18,
+            RgbTableGamma.Gamma22 => RgbTableGpuPlan.GammaPower22,
+            RgbTableGamma.Rec2020 => RgbTableGpuPlan.GammaRec709,
+            _ => RgbTableGpuPlan.GammaNone,
+        };
 
         var space = table.Primaries switch
         {
@@ -67,6 +76,36 @@ public sealed class RgbTableTransform
 
     /// <summary>The table this transform applies.</summary>
     public RgbTable Table => _table;
+
+    /// <summary>
+    /// The transform as plain data for the GPU kernel: the normalised samples, the two matrices and the
+    /// gamma and gamut flags. The plan describes the SDR path (overrange off), as the GPU renders.
+    /// </summary>
+    public RgbTableGpuPlan GpuPlan()
+    {
+        var samples = new float[_table.Samples.Length];
+        for (int i = 0; i < samples.Length; i++)
+            samples[i] = _table.Samples[i] / 65535f;
+
+        return new RgbTableGpuPlan(
+            _table.Divisions,
+            samples,
+            _gammaKind,
+            _encode is not null,
+            _encode is null ? new double[9] : Flatten(_encode),
+            _decode is not null,
+            _decode is null ? new double[9] : Flatten(_decode),
+            _extendGamut);
+    }
+
+    private static double[] Flatten(DngMatrix m)
+    {
+        var f = new double[9];
+        for (int r = 0; r < 3; r++)
+            for (int c = 0; c < 3; c++)
+                f[r * 3 + c] = m[r, c];
+        return f;
+    }
 
     /// <summary>
     /// Applies the table in place. <paramref name="mask"/> is the semantic mask weight
