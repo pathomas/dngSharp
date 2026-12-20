@@ -6,95 +6,104 @@ using DngSharp.Dng.Sdk.Writer;
 
 namespace DngSharp.Dng.Sdk.Tests.Writer;
 
+/// <summary>
+/// <see cref="DngBackwardVersion.Compute"/> follows native's writer (dng_image_writer.cpp WriteDNGWithMetadata):
+/// DNGBackwardVersion starts at 1.1 and rises only for how pixels and opcodes are encoded. Features such as
+/// semantic masks, RGB tables or HDR profiles raise DNGVersion instead and do not change it.
+/// </summary>
 public class DngBackwardVersionTests
 {
+    private static readonly DngVersion V1_1 = new(1, 1, 0, 0);
+
     [Fact]
-    public void Plain_uncompressed_only_needs_1_0()
+    public void Plain_uncompressed_needs_1_1()
     {
-        var v = DngBackwardVersion.Compute(new DngBackwardVersionInputs());
-        Assert.Equal(DngVersion.V1_0_0, v);
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(new DngBackwardVersionInputs()));
     }
 
     [Fact]
-    public void Opcodes_bump_to_1_3()
+    public void Opcodes_raise_it_to_their_minimum_version()
     {
-        var v = DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasOpcodes = true });
-        Assert.Equal(DngVersion.V1_3_0, v);
+        Assert.Equal(DngVersion.V1_3_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasOpcodes = true }));
+        Assert.Equal(DngVersion.V1_6_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { OpcodeMinVersion = DngVersion.V1_6_0 }));
+    }
+
+    [Fact]
+    public void Cfa_layout_6_and_above_raises_it_to_1_3()
+    {
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(new DngBackwardVersionInputs { CfaLayout = 5 }));
+        Assert.Equal(DngVersion.V1_3_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { CfaLayout = 6 }));
+    }
+
+    [Fact]
+    public void Float_transparency_or_compressed_32_bit_integers_raise_it_to_1_4()
+    {
+        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { UsesFloatPixels = true }));
+        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasTransparencyMask = true }));
+        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { IsCompressed32BitInteger = true }));
     }
 
     [Theory]
-    [InlineData(Compression.Deflate)]
-    [InlineData(Compression.LossyJpeg)]
-    public void Deflate_or_lossy_jpeg_bumps_to_1_4(Compression c)
+    [InlineData(Compression.LossyJpeg, 1, 4)]  // native MinBackwardVersionForCompression (dng_utils.cpp)
+    [InlineData(Compression.Jxl, 1, 7)]
+    [InlineData(Compression.Deflate, 1, 1)]
+    public void A_lossy_image_raises_it_by_its_compression(Compression c, byte major, byte minor)
     {
-        var v = DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = c });
-        Assert.Equal(DngVersion.V1_4_0, v);
+        Assert.Equal(new DngVersion(major, minor, 0, 0),
+            DngBackwardVersion.Compute(new DngBackwardVersionInputs { LossyCompression = c }));
+        Assert.Equal(new DngVersion(major, minor, 0, 0),
+            DngBackwardVersion.Compute(new DngBackwardVersionInputs { LossyTransparencyMaskCompression = c }));
     }
 
     [Fact]
-    public void Float_pixels_bump_to_1_4()
+    public void A_main_image_compression_does_not_raise_it_unless_lossy()
     {
-        var v = DngBackwardVersion.Compute(new DngBackwardVersionInputs { UsesFloatPixels = true });
-        Assert.Equal(DngVersion.V1_4_0, v);
+        // Lossless JPEG XL or deflate raises DNGVersion in native, not DNGBackwardVersion; lossy JPEG is a lossy image.
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = Compression.Jxl }));
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = Compression.Deflate }));
+        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = Compression.LossyJpeg }));
     }
 
     [Fact]
-    public void Depth_or_enhanced_bump_to_1_5()
-    {
-        var v1 = DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasDepthMap = true });
-        var v2 = DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasEnhancedIfd = true });
-        Assert.Equal(DngVersion.V1_5_0, v1);
-        Assert.Equal(DngVersion.V1_5_0, v2);
-    }
-
-    [Fact]
-    public void Semantic_mask_or_third_illuminant_bumps_to_1_6()
-    {
-        var v1 = DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasSemanticMask = true });
-        var v2 = DngBackwardVersion.Compute(new DngBackwardVersionInputs { IlluminantCount = 3 });
-        Assert.Equal(DngVersion.V1_6_0, v1);
-        Assert.Equal(DngVersion.V1_6_0, v2);
-    }
-
-    [Fact]
-    public void Jxl_or_pgtm2_or_hdr_bumps_to_1_7()
-    {
-        Assert.Equal(DngVersion.V1_7_0,
-            DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = Compression.Jxl }));
-        Assert.Equal(DngVersion.V1_7_0,
-            DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasProfileGainTableMap2 = true }));
-        Assert.Equal(DngVersion.V1_7_0,
-            DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasHdrProfile = true }));
-    }
-
-    [Fact]
-    public void Column_interleave_factor_bumps_to_1_7_1()
+    public void Column_interleave_factor_raises_it_to_1_7_1()
     {
         var inputs = DngBackwardVersionInputs.FromMosaicAndPixel(
             new MosaicInfo { ColumnInterleaveFactor = 2 },
             PixelType.UInt16, Compression.Uncompressed);
-        var v = DngBackwardVersion.Compute(inputs);
-        Assert.Equal(DngVersion.V1_7_1, v);
-    }
-
-    [Fact]
-    public void Highest_feature_wins()
-    {
-        // Opcodes + Deflate + JXL + ColumnInterleaveFactor → 1.7.1
-        var inputs = new DngBackwardVersionInputs
-        {
-            HasOpcodes = true,
-            Compression = Compression.Jxl,
-            HasHdrProfile = true,
-            RequiresColumnInterleaveFactor = true,
-        };
         Assert.Equal(DngVersion.V1_7_1, DngBackwardVersion.Compute(inputs));
     }
 
+#pragma warning disable CS0618 // the obsolete flags are what this test is about
     [Fact]
-    public void Rgb_tables_need_1_6()
+    public void Features_that_raise_only_DNGVersion_do_not_change_it()
     {
-        var v = DngBackwardVersion.Compute(new DngBackwardVersionInputs { HasRgbTables = true });
-        Assert.Equal(DngVersion.V1_6_0, v);
+        var inputs = new DngBackwardVersionInputs
+        {
+            IsProxy = true,
+            HasDepthMap = true,
+            HasEnhancedIfd = true,
+            HasSemanticMask = true,
+            IlluminantCount = 3,
+            HasProfileGainTableMap2 = true,
+            HasRgbTables = true,
+            HasHdrProfile = true,
+            HasImageStats = true,
+            HasImageSequenceInfo = true,
+        };
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(inputs));
+    }
+#pragma warning restore CS0618
+
+    [Fact]
+    public void Highest_requirement_wins()
+    {
+        var inputs = new DngBackwardVersionInputs
+        {
+            HasOpcodes = true,
+            UsesFloatPixels = true,
+            LossyCompression = Compression.Jxl,
+            RequiresColumnInterleaveFactor = true,
+        };
+        Assert.Equal(DngVersion.V1_7_1, DngBackwardVersion.Compute(inputs));
     }
 }
