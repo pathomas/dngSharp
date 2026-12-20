@@ -35,8 +35,9 @@ public static class DngCopier
         DngTagCode.ColorMatrix3, DngTagCode.ForwardMatrix3,
         DngTagCode.IlluminantData1, DngTagCode.IlluminantData2, DngTagCode.IlluminantData3,
         DngTagCode.ProfileDynamicRange, DngTagCode.ProfileGroupName, DngTagCode.ProfileEmbedPolicy,
-        // The legacy ProfileGainTableMap (0xCD2D) is not here: native keeps it with the negative, not the profile.
-        DngTagCode.ProfileGainTableMap2, DngTagCode.RGBTables,
+        // Gain maps in IFD 0 (ProfileGainTableMap 0xCD2D, ProfileGainTableMap2 0xCD40) are not here: native treats
+        // them as the negative's map and writes it unless the main profile writes its own (see BuildIfd).
+        DngTagCode.RGBTables,
     ];
 
     /// <summary>
@@ -160,15 +161,29 @@ public static class DngCopier
         var sourceVersion = CameraProfileReader.ReadTagBytes(source, versionEntry).ToArray();
         if (!IsBelow(sourceVersion, required)) return null;
 
-        bool backwardImplicit = ifd0.Find(DngTagCode.DNGBackwardVersion) is not { } b
-            || CameraProfileReader.ReadTagBytes(source, b).ToArray().All(x => x == 0);
-        if (!backwardImplicit) return (required, null);
-
-        byte major = sourceVersion.Length > 0 ? sourceVersion[0] : (byte)1;
-        byte minor = sourceVersion.Length > 1 ? sourceVersion[1] : (byte)0;
-        if (major < 1) (major, minor) = (1, 0);
-        return (required, [major, minor, 0, 0]);
+        // The source's effective DNGBackwardVersion, as native reads it (dng_shared.cpp): absent or zero means
+        // DNGVersion with patch and build cleared; below 1.0 means 1.0; above DNGVersion means DNGVersion. Written
+        // explicitly so that raising DNGVersion does not change it.
+        var version = Pad4(sourceVersion);
+        var backward = ifd0.Find(DngTagCode.DNGBackwardVersion) is { } b
+            ? Pad4(CameraProfileReader.ReadTagBytes(source, b).Span)
+            : new byte[4];
+        if (backward.All(x => x == 0)) backward = [version[0], version[1], 0, 0];
+        if (IsBelow(backward, [1, 0, 0, 0])) backward = [1, 0, 0, 0];
+        if (IsBelow(version, backward) && !IsBelow(version, [1, 0, 0, 0])) backward = version;
+        return (required, backward);
     }
+
+    private static byte[] Pad4(ReadOnlySpan<byte> v)
+    {
+        var r = new byte[4];
+        v[..System.Math.Min(4, v.Length)].CopyTo(r);
+        return r;
+    }
+
+    /// <summary>The profile writer emits a gain map for this profile (ProfileGainTableMap2; not a legacy one).</summary>
+    private static bool WritesGainMap(DngCameraProfile profile) =>
+        profile.GainMap is not null && profile.GainTableSource != GainTableSource.RawIfdLegacy;
 
     /// <summary>True when a DNGVersion (major, minor, patch, build; missing bytes count as 0) is below <paramref name="required"/>.</summary>
     private static bool IsBelow(ReadOnlySpan<byte> version, byte[] required)
@@ -192,8 +207,7 @@ public static class DngCopier
     /// </summary>
     internal static byte[]? RequiredVersion(DngCameraProfile profile)
     {
-        bool writesGainMap = profile.GainMap is not null && profile.GainTableSource != GainTableSource.RawIfdLegacy;
-        if (writesGainMap || profile.RgbTables is not null
+        if (WritesGainMap(profile) || profile.RgbTables is not null
             || profile.DynamicRange == ProfileDynamicRange.HighDynamicRange)
             return [1, 7, 0, 0];
         return null;
@@ -217,6 +231,12 @@ public static class DngCopier
         foreach (var e in src.Entries)
         {
             if (replaceProfile is not null && ProfileTags.Contains(e.Tag))
+                continue;
+
+            // Native writes the negative's gain map only when the main profile wrote none
+            // (dng_image_writer.cpp, !mainProfileDidWritePGTMtoMainIFD): a profile with its own map replaces both.
+            if (replaceProfile is not null && WritesGainMap(replaceProfile)
+                && e.Tag is DngTagCode.ProfileGainTableMap or DngTagCode.ProfileGainTableMap2)
                 continue;
 
             if (gainEntries is not null && gainEntries.Any(g => g.Tag == e.Tag))

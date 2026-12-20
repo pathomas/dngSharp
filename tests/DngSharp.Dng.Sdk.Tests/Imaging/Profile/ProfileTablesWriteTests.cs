@@ -245,6 +245,65 @@ public class ProfileTablesWriteTests
         Assert.Equal(payload, CameraProfileReader.ReadTagBytes(stream, e!).ToArray());
     }
 
+    private static List<TiffIfdEntry> Ifd0Entries(byte[] file, DngTagCode tag)
+    {
+        using var stream = DngMemoryStream.Wrap(file);
+        var container = DngContainer.Parse(stream);
+        return container.TopLevelIfds[0].Entries.Where(e => e.Tag == tag).ToList();
+    }
+
+    [Fact]
+    public void A_profile_gain_map_replaces_the_source_ifd0_maps()
+    {
+        // Native writes the negative's map only when the main profile wrote none (dng_image_writer.cpp,
+        // !mainProfileDidWritePGTMtoMainIFD), so a copy with a profile gain map has one map: the profile's.
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, planes: 3,
+            dngVersion: [1, 7, 0, 0],
+            configureIfd: (ifd, be) => ifd.Entries.Add(TagBuilder.Undefined(DngTagCode.ProfileGainTableMap, new byte[88])));
+        var profile = PlainProfile();
+        profile.SetGainMap(GainTableSource.CameraProfileIfd, GainMap(bigEndian: false));
+
+        var copy = Copy(dng, profile);
+        Assert.Empty(Ifd0Entries(copy, DngTagCode.ProfileGainTableMap));
+        Assert.Single(Ifd0Entries(copy, DngTagCode.ProfileGainTableMap2));
+    }
+
+    [Fact]
+    public void Without_a_profile_gain_map_the_source_ifd0_pgtm2_is_kept()
+    {
+        // A ProfileGainTableMap2 in IFD 0 is the negative's map in native (dng_negative.cpp), like 0xCD2D.
+        var payload = GainMap(bigEndian: false).ToBytes(version2: true, bigEndian: false);
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, planes: 3,
+            dngVersion: [1, 7, 0, 0],
+            configureIfd: (ifd, be) => ifd.Entries.Add(TagBuilder.Undefined(DngTagCode.ProfileGainTableMap2, payload)));
+
+        var copy = Copy(dng, PlainProfile());
+        var kept = Ifd0Entries(copy, DngTagCode.ProfileGainTableMap2);
+        Assert.Single(kept);
+        using var stream = DngMemoryStream.Wrap(copy);
+        Assert.Equal(payload, CameraProfileReader.ReadTagBytes(stream, kept[0]).ToArray());
+    }
+
+    [Fact]
+    public void Raising_the_version_writes_a_backward_version_above_the_source_version_as_its_effective_value()
+    {
+        // Native clamps a DNGBackwardVersion above DNGVersion down to DNGVersion (dng_shared.cpp): a 1.4 file with
+        // backward 1.5 is effectively 1.4, and the copy must keep 1.4 when it raises DNGVersion.
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, planes: 3,
+            dngVersion: [1, 4, 0, 0],
+            configureIfd: (ifd, be) =>
+            {
+                ifd.Entries.RemoveAll(e => e.Tag == DngTagCode.DNGBackwardVersion);
+                ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, [1, 5, 0, 0]));
+            });
+        var copy = Copy(dng, Profile(bigEndian: false));
+
+        var entries = Ifd0Entries(copy, DngTagCode.DNGBackwardVersion);
+        Assert.Single(entries);
+        using var stream = DngMemoryStream.Wrap(copy);
+        Assert.Equal(new byte[] { 1, 4, 0, 0 }, CameraProfileReader.ReadTagBytes(stream, entries[0]).ToArray());
+    }
+
     [Fact]
     public void Raising_the_version_replaces_a_zero_backward_version()
     {
