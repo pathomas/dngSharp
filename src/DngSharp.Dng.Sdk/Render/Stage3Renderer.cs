@@ -229,6 +229,18 @@ public static class Stage3Renderer
     }
 
     /// <summary>
+    /// The white point the render uses (native <c>dng_color_spec::WhiteXY</c> as dng_render.cpp sets it): the
+    /// as-shot neutral solved to a chromaticity with AnalogBalance and CameraCalibration included, else
+    /// AsShotWhiteXY, else D55. Null when the profile has no colour matrix to solve with.
+    /// </summary>
+    public static XyCoord? ResolveWhiteXy(DngCameraProfile? profile, DngShared shared)
+    {
+        ArgumentNullException.ThrowIfNull(shared);
+        if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null)) return null;
+        return SelectCameraWhite(profile, shared);
+    }
+
+    /// <summary>
     /// The white point native uses (dng_render.cpp): the neutral solved to a chromaticity, else
     /// AsShotWhiteXY, else D55.
     /// </summary>
