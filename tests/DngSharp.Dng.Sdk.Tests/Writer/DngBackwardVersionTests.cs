@@ -68,13 +68,14 @@ public class DngBackwardVersionTests
     }
 
     [Fact]
-    public void Only_a_column_interleave_raises_it_to_1_7_1()
+    public void A_column_interleave_raises_it_to_1_7_1_and_a_row_interleave_to_1_2()
     {
-        // Native raises to 1.7.1 for the lossy image's column interleave factor; a row interleave never raises it.
+        // Native raises to 1.7.1 for the lossy image's column interleave factor. RowInterleaveFactor is a DNG 1.2 tag,
+        // and native's only path that writes it raises the backward version to 1.2.
         var column = DngBackwardVersionInputs.FromMosaicAndPixel(new MosaicInfo { ColumnInterleaveFactor = 2 }, PixelType.UInt16, Compression.Jxl);
         var row = DngBackwardVersionInputs.FromMosaicAndPixel(new MosaicInfo { RowInterleaveFactor = 2 }, PixelType.UInt16, Compression.Jpeg);
         Assert.Equal(DngVersion.V1_7_1, DngBackwardVersion.Compute(column));
-        Assert.Equal(V1_1, DngBackwardVersion.Compute(row));
+        Assert.Equal(new DngVersion(1, 2, 0, 0), DngBackwardVersion.Compute(row));
     }
 
     [Fact]
@@ -84,7 +85,8 @@ public class DngBackwardVersionTests
         Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.UInt32, Compression.Deflate)));
         Assert.Equal(V1_1, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.UInt32, Compression.Uncompressed)));
         Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.Float16, Compression.Deflate)));
-        Assert.Equal(V1_1, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.Float64, Compression.Uncompressed)));
+        // Float64 is not a native raw type, but floating-point samples (SampleFormat 3) need a 1.4 reader.
+        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.Float64, Compression.Uncompressed)));
     }
 
     [Fact]

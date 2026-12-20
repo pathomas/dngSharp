@@ -42,7 +42,9 @@ public static class DngBackwardVersion
         v = Max(v, ForCompression(inputs.Compression));
         if (inputs.LossyTransparencyMaskCompression is { } mask) v = Max(v, ForCompression(mask));
 
-        // A column interleave factor other than 1 (DNG 1.7.1).
+        // A row interleave factor (DNG 1.2 tag; native's only writer of it raises to 1.2) and a column interleave
+        // factor other than 1 (DNG 1.7.1).
+        if (inputs.RequiresRowInterleaveFactor) v = Max(v, new DngVersion(1, 2, 0, 0));
         if (inputs.RequiresColumnInterleaveFactor) v = Max(v, DngVersion.V1_7_1);
 
         return v;
@@ -74,7 +76,10 @@ public sealed class DngBackwardVersionInputs
     /// <summary>Floating-point pixel data.</summary>
     public bool UsesFloatPixels { get; set; }
 
-    /// <summary>Opcode lists whose non-optional opcodes need DNG 1.3 (the original opcodes).</summary>
+    /// <summary>
+    /// Opcode lists whose non-optional opcodes need DNG 1.3 (the original opcodes). Raises to 1.3 even when every opcode
+    /// is optional; set <see cref="OpcodeMinVersion"/> instead to follow native exactly.
+    /// </summary>
     public bool HasOpcodes { get; set; }
 
     /// <summary>The highest <c>MinVersion (false)</c> of OpcodeList1-3 (none when every opcode is optional).</summary>
@@ -95,8 +100,11 @@ public sealed class DngBackwardVersionInputs
     /// <summary>The compression of a lossy-compressed transparency mask, when the file has one.</summary>
     public Compression? LossyTransparencyMaskCompression { get; set; }
 
-    /// <summary>A column interleave factor other than 1 on the (lossy) image. A row interleave factor does not count.</summary>
+    /// <summary>A column interleave factor other than 1 on the (lossy) image (1.7.1).</summary>
     public bool RequiresColumnInterleaveFactor { get; set; }
+
+    /// <summary>A row interleave factor other than 1 (RowInterleaveFactor is a DNG 1.2 tag).</summary>
+    public bool RequiresRowInterleaveFactor { get; set; }
 
     [Obsolete(RaisesDngVersionOnly)] public bool IsProxy { get; set; }
     [Obsolete(RaisesDngVersionOnly)] public bool HasDepthMap { get; set; }
@@ -118,9 +126,11 @@ public sealed class DngBackwardVersionInputs
         new()
         {
             Compression = compression,
-            // Native isFloatingPoint: ttFloat or ttHalfFloat; isCompressed32BitInteger: ttLong written compressed.
-            UsesFloatPixels = pixelType is PixelType.Float32 or PixelType.Float16,
+            // Native isFloatingPoint: ttFloat or ttHalfFloat. Float64 is not a native raw type but is floating point
+            // (SampleFormat 3), which needs a 1.4 reader. isCompressed32BitInteger: ttLong written compressed.
+            UsesFloatPixels = pixelType is PixelType.Float32 or PixelType.Float16 or PixelType.Float64,
             IsCompressed32BitInteger = pixelType == PixelType.UInt32 && compression != Compression.Uncompressed,
             RequiresColumnInterleaveFactor = mosaic?.ColumnInterleaveFactor > 1,
+            RequiresRowInterleaveFactor = mosaic?.RowInterleaveFactor > 1,
         };
 }

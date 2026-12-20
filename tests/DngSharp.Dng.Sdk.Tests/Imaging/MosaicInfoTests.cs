@@ -14,7 +14,7 @@ public class MosaicInfoTests
     }
 
     [Theory]
-    [InlineData(2u, 1u, true)]
+    [InlineData(2u, 1u, false)]  // RowInterleaveFactor is a DNG 1.2 tag
     [InlineData(1u, 2u, true)]
     [InlineData(2u, 2u, true)]
     [InlineData(1u, 1u, false)]
