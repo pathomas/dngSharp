@@ -154,3 +154,47 @@ Corrects the previous note. Native's green is warped too, so "green is unwarped"
 - **Result.** Stage 3 for sample 03 has 0 samples above 1/256 (max 0.000024). Render: mean dE 0.022, p99 0.555 (was 0.527 and 3.005). The rows at y % 256 = 255 and the right and bottom edges are covered by the same rule; the exact match shows no residue.
 - **Code.** `LensWarpFilter` (`TileExtent`, `NativeSourceArea`, per-tile windows), `DngRenderer.Prepare` (crop to ActiveArea before the warp, translate the DefaultCrop), `GoldenBayerDiffTests` (order and pinned thresholds), `LensWarpTileEdgeTests` (new).
 - **Caveat.** The copy assertion in `LensWarpTileEdgeTests` was not seen failing on the old filter: the old code has no `TileExtent`, so the file does not compile against it. The golden comparison is the check that the port changed the output.
+
+## 6. What a release after v0.1.8 would contain (prepared 2026-12-19, plan 2026-12-19 Task 8)
+
+`git log v0.1.8..HEAD`: 142 commits on `feature/color-profile-fidelity`, not pushed and not merged. Full suite with
+`DNG_GOLDEN_LARGE=1 DNG_GOLDEN_REQUIRED=1`: 1021 SDK tests and 43 GPU tests pass. Every bundled sample matches native
+`dng_validate -tif` within mean dE 0.025 and p99 0.605.
+
+**Rendering parity with native**
+- Render chain as a public library (`DngRenderer`); CIE Lab and CIEDE2000; ACR3 default tone curve and exposure ramp;
+  BaselineExposureOffset, DefaultBlackRender, HueSatMap encoding, look table, HDR overrange brackets, HDR to linear.
+- Native white-point selection (FindXYZtoCamera, NeutralToXY, ColorMatrix-only path, D55 default), camera clip, ProPhoto pin.
+- HueSatMap blended at the render's white, as native (samples 12 and 13: mean dE 0.318 to 0.022), with native's
+  dual-illuminant edge cases. White-balance tags read as native does (any numeric type, count and plane checks).
+- Warp per-tile source clamp on the ActiveArea (sample 03 Stage 3 exact). Full default crop; DefaultCrop rounding as native.
+- Gain table map and masked RGB tables, semantic masks (kept in the file's sample type, resampled to Stage 3 as native).
+
+**Profiles and DNG writing**
+- Read `.dcp` files; write camera profiles and `.dcp` files; copy a DNG with an embedded replacement profile.
+- `DngCopier`: white-balance gains as AnalogBalance and AsShotNeutral; ExtraCameraProfiles copied as blocks (copies of
+  such files failed before); DNGVersion raised as native for the replacement profile; the effective
+  DNGBackwardVersion kept; IFD 0 gain maps kept with the negative.
+
+**Output**
+- 16-bit TIFF and PNG. All CLI outputs turned upright as native (`-tif` without an Orientation tag). `-webp -hdr` fixed
+  (it was scrambled at any orientation).
+
+**GPU**
+- Render backend interface; GPU gain map and masked RGB tables; masks placed right with an offset ActiveArea.
+
+**Compare-tool helpers in the SDK**
+- `ProfileEdits` (exposure, white-balance gains), `PreviewSubsample`, `ProfileFit`. The compare tool itself moved to its
+  own project and is not in this repository.
+
+**Behaviour changes for existing callers (release notes)**
+- CLI outputs are now turned upright and `-tif` has no Orientation tag (before: stored order plus the tag).
+- `SemanticMask.Image` is in the file's sample type, not always Float32; read weights with `SemanticMask.ReadRow`.
+- `ProfileEdits.ApplyGains` normalises the gains to the camera white (exposure-neutral, as a written DNG renders).
+- A copy with an RGB-table, gain-map or HDR profile says DNGVersion 1.7 (before: 1.6 for RGB tables only).
+- Renders of files with dual-illuminant HueSatMaps and AsShotNeutral change (now match native).
+
+**Open before or after a release** (TODO.md): `dng-backward-version-helper` (decision), `orientation-xmp-fallback`,
+`triple-illuminant-profiles`, `four-colour-gains`, `cct-robertson-low-temp`, `extra-camera-profiles`, synthetic fixtures.
+
+Merging, tagging and publishing are the user's actions (`/release <version>`).
