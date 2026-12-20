@@ -51,6 +51,34 @@ public class XmpLookTests
     }
 
     [Fact]
+    public void Parameters_the_render_does_not_apply_are_listed()
+    {
+        var look = XmpLook.Read(Bytes(Packet(parameters: $"crs:LookTable=\"{Digest}\" crs:RGBTable=\"{Digest}\" crs:ConvertToGrayscale=\"True\" crs:Clarity2012=\"+10\"")))!;
+        Assert.Equal(["Clarity2012", "ConvertToGrayscale", "RGBTable"], look.Unsupported.ToArray());
+
+        // Neutral values (identity channel curves, ConvertToGrayscale False) and the version are not listed.
+        var plain = XmpLook.Read(Bytes(Packet(parameters: $"crs:LookTable=\"{Digest}\" crs:ConvertToGrayscale=\"False\" crs:ProcessVersion=\"11.0\"")
+            .Replace("</rdf:Description></crs:Parameters>", "<crs:ToneCurvePV2012Red><rdf:Seq><rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li></rdf:Seq></crs:ToneCurvePV2012Red></rdf:Description></crs:Parameters>")))!;
+        Assert.Empty(plain.Unsupported);
+    }
+
+    [Fact]
+    public void Real_camera_raw_packet_form_reads()
+    {
+        // As Camera Raw writes it: xpacket wrapper, rdf:parseType="Resource" structs, rdf:Alt name, lowercase digest.
+        string packet = "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>" +
+            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">" +
+            "<rdf:Description rdf:about=\"\" xmlns:crs=\"http://ns.adobe.com/camera-raw-settings/1.0/\">" +
+            "<crs:Look rdf:parseType=\"Resource\"><crs:Name>Adobe Color</crs:Name><crs:Amount>1</crs:Amount>" +
+            "<crs:Parameters rdf:parseType=\"Resource\"><crs:Version>15.4</crs:Version><crs:LookTable>" + Digest.ToLowerInvariant() + "</crs:LookTable>" +
+            "</crs:Parameters></crs:Look></rdf:Description></rdf:RDF></x:xmpmeta><?xpacket end=\"w\"?>";
+        var look = XmpLook.Read(Bytes(packet))!;
+        Assert.Equal("Adobe Color", look.Name);
+        Assert.Equal(Digest, look.LookTableDigest);
+        Assert.Empty(look.Unsupported);
+    }
+
+    [Fact]
     public void A_missing_amount_is_1_and_a_linear_or_missing_curve_is_null()
     {
         var look = XmpLook.Read(Bytes(Packet(lookAttributes: "crs:Name=\"X\"", curve: "<rdf:li>0, 0</rdf:li><rdf:li>255, 255</rdf:li>")))!;
@@ -129,6 +157,13 @@ public class XmpLookTests
             File.WriteAllText(Path.Combine(sub.FullName, "Wrong.xmp"), Profile("Table_" + other, XmpBigTable.EncodeLookTable(table)));
             Assert.Null(XmpLook.FindTable(other, Bytes(Packet()), [dir.FullName]));
             Assert.Null(XmpLook.FindTable(new string('B', 32), Bytes(Packet()), [dir.FullName, Path.Combine(dir.FullName, "missing")]));
+
+            // A table stored under a lowercase name is found (native parses either case).
+            File.WriteAllText(Path.Combine(sub.FullName, "Look.xmp"), Profile("Table_" + digest.ToLowerInvariant(), XmpBigTable.EncodeLookTable(table)));
+            Assert.NotNull(XmpLook.FindTable(digest, Bytes(Packet()), [dir.FullName]));
+
+            // A file too large to be an XMP packet is skipped, not read.
+            Assert.Null(XmpLook.FindTable(digest, Bytes(Packet()), [dir.FullName], maxFileBytes: 16));
         }
         finally
         {

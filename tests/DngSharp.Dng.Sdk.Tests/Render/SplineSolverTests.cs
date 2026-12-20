@@ -66,6 +66,39 @@ public class SplineSolverTests
         Assert.Equal(0.6875, s.Evaluate(1.5), 12);
     }
 
+    /// <summary>
+    /// Native's curve is the natural cubic spline (C2, zero second derivative at the ends), which is unique. A textbook
+    /// second-derivative solve on uneven knots must give the same values; one sided swap in the solver would not.
+    /// </summary>
+    [Fact]
+    public void Matches_an_independent_natural_spline_on_uneven_knots()
+    {
+        var s = new SplineSolver(Curve);
+        for (double x = 0; x <= 255; x += 0.5)
+            Assert.Equal(NaturalSpline(Curve, x), s.Evaluate(x), 9);
+    }
+
+    internal static double NaturalSpline((double X, double Y)[] p, double x)
+    {
+        int n = p.Length;
+        var m = new double[n];      // second derivatives; m[0] = m[n-1] = 0
+        var a = new double[n]; var b = new double[n]; var c = new double[n]; var d = new double[n];
+        for (int i = 1; i < n - 1; i++)
+        {
+            double h0 = p[i].X - p[i - 1].X, h1 = p[i + 1].X - p[i].X;
+            a[i] = h0; b[i] = 2 * (h0 + h1); c[i] = h1;
+            d[i] = 6 * ((p[i + 1].Y - p[i].Y) / h1 - (p[i].Y - p[i - 1].Y) / h0);
+        }
+        for (int i = 2; i < n - 1; i++) { double w = a[i] / b[i - 1]; b[i] -= w * c[i - 1]; d[i] -= w * d[i - 1]; }
+        for (int i = n - 2; i >= 1; i--) m[i] = (d[i] - c[i] * m[i + 1]) / b[i];
+        if (x <= p[0].X) return p[0].Y;
+        if (x >= p[n - 1].X) return p[n - 1].Y;
+        int k = 1; while (x > p[k].X) k++;
+        double h = p[k].X - p[k - 1].X, t0 = p[k].X - x, t1 = x - p[k - 1].X;
+        return m[k - 1] * t0 * t0 * t0 / (6 * h) + m[k] * t1 * t1 * t1 / (6 * h)
+            + (p[k - 1].Y / h - m[k - 1] * h / 6) * t0 + (p[k].Y / h - m[k] * h / 6) * t1;
+    }
+
     [Theory]
     [InlineData(new double[] { 0 }, new double[] { 0 })]
     [InlineData(new double[] { 0, 0 }, new double[] { 0, 1 })]

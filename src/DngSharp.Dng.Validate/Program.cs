@@ -423,7 +423,15 @@ static class Cli
             if (look is null)
                 Console.WriteLine("  (no Lightroom look in the file)");
             else
-                Console.WriteLine($"  (look \"{look.Name}\": table {(look.Table is not null ? "applied" : look.MissingTableDigest is { } d ? $"{d} not found" : "none")}, curve {(look.ToneCurve is not null ? "applied" : "none")})");
+            {
+                var probe = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile);
+                string curve = look.ToneCurve is null ? "none" : CreativeLook.CurveApplies(prepared, probe) ? "applied" : "skipped (HDR profile)";
+                Console.WriteLine($"  (look \"{look.Name}\": table {(look.Table is not null ? "applied" : look.MissingTableDigest is { } d ? $"{d} not found" : "none")}, curve {curve})");
+                if (look.Amount != 1.0)
+                    Console.WriteLine($"  (look amount {look.Amount:0.###} not applied: the full look is used)");
+                if (look.Unsupported is { Count: > 0 } u)
+                    Console.WriteLine($"  (look parameters not applied: {string.Join(", ", u)})");
+            }
         }
         var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure, Look: look,
             ScaleBeforeClipping: opts.ScaleBeforeClipping);

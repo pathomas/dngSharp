@@ -8,9 +8,11 @@ namespace DngSharp.Dng.Sdk.Imaging.Profile;
 /// Lightroom's creative look (<c>crs:Look</c>) from a DNG's XMP: its name, amount, the digest of its look table and its
 /// point tone curve (<c>ToneCurvePV2012</c>, 0-255 pairs). Native's DNG SDK does not read looks; this follows the
 /// structure Camera Raw writes (a <c>crs:Look</c> struct whose <c>crs:Parameters</c> hold the settings). Only the look
-/// table and the master tone curve are read; other look parameters are ignored.
+/// table and the master tone curve are read; the names of other non-neutral parameters are listed in
+/// <see cref="Unsupported"/> so a caller can say what it leaves out.
 /// </summary>
-public sealed record XmpLook(string? Name, double Amount, string? LookTableDigest, (double Input, double Output)[]? ToneCurve)
+public sealed record XmpLook(string? Name, double Amount, string? LookTableDigest, (double Input, double Output)[]? ToneCurve,
+    IReadOnlyList<string> Unsupported)
 {
     private const string Crs = "http://ns.adobe.com/camera-raw-settings/1.0/";
     private const string Rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -41,39 +43,64 @@ public sealed record XmpLook(string? Name, double Amount, string? LookTableDiges
 
             string? digest = null;
             (double, double)[]? curve = null;
+            var unsupported = new List<string>();
             if (look.Element(CrsNs + "Parameters") is { } parametersElement)
             {
                 var parameters = StructBody(parametersElement);
                 digest = Property(parameters, "LookTable") is { } d && IsDigest(d) ? d.ToUpperInvariant() : null;
                 curve = Curve(parameters.Element(CrsNs + "ToneCurvePV2012"));
+                var names = parameters.Attributes().Where(at => at.Name.Namespace == CrsNs).Select(at => (at.Name.LocalName, (XElement?)null, at.Value))
+                    .Concat(parameters.Elements().Where(e => e.Name.Namespace == CrsNs).Select(e => (e.Name.LocalName, (XElement?)e, e.Value)));
+                foreach (var (local, element, value) in names)
+                    if (!IsHandledOrNeutral(local, element, value)) unsupported.Add(local);
+                unsupported.Sort(StringComparer.Ordinal);
             }
-            return new XmpLook(name, amount, digest, curve);
+            return new XmpLook(name, amount, digest, curve, unsupported);
         }
         return null;
     }
+
+    /// <summary>Look parameters the render applies, or whose value changes nothing.</summary>
+    private static bool IsHandledOrNeutral(string name, XElement? element, string value) => name switch
+    {
+        "Version" or "ProcessVersion" or "LookTable" or "ToneCurvePV2012" => true,
+        "ToneCurvePV2012Red" or "ToneCurvePV2012Green" or "ToneCurvePV2012Blue" => Curve(element) is null,
+        "ConvertToGrayscale" => string.Equals(value.Trim(), "False", StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
 
     /// <summary>
     /// The look table named by <paramref name="digest"/>: from <c>crs:Table_&lt;digest&gt;</c> in the packet, else from the
     /// first <c>.xmp</c> file under <paramref name="searchDirectories"/> that holds it. A table is used only when it
     /// decodes and its digest matches (native checks the fingerprint the same way). Null when none is found.
     /// </summary>
-    public static XmpLookTable? FindTable(string digest, ReadOnlySpan<byte> packet, IEnumerable<string> searchDirectories)
+    /// <param name="digest">The table digest (32 hex digits).</param>
+    /// <param name="packet">The XMP packet searched first.</param>
+    /// <param name="searchDirectories">Folders searched (recursively) for .xmp files next.</param>
+    /// <param name="maxFileBytes">Files larger than this are skipped unread.</param>
+    public static XmpLookTable? FindTable(string digest, ReadOnlySpan<byte> packet, IEnumerable<string> searchDirectories,
+        long maxFileBytes = MaxXmpBytes)
     {
         if (!IsDigest(digest)) return null;
         string name = "Table_" + digest.ToUpperInvariant();
         if (Load(packet) is { } doc && FromDocument(doc, name, digest) is { } inPacket)
             return inPacket;
 
+        var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true };
         foreach (var dir in searchDirectories)
         {
             if (!Directory.Exists(dir)) continue;
-            foreach (var file in Directory.EnumerateFiles(dir, "*.xmp", SearchOption.AllDirectories))
+            foreach (var file in SafeEnumerate(dir, options))
             {
                 string text;
-                try { text = File.ReadAllText(file); }
+                try
+                {
+                    if (new FileInfo(file).Length > maxFileBytes) continue;
+                    text = File.ReadAllText(file);
+                }
                 catch (IOException) { continue; }
                 catch (UnauthorizedAccessException) { continue; }
-                if (!text.Contains(name, StringComparison.Ordinal)) continue;
+                if (!text.Contains(name, StringComparison.OrdinalIgnoreCase)) continue;
                 if (Load(System.Text.Encoding.UTF8.GetBytes(text)) is { } fileDoc && FromDocument(fileDoc, name, digest) is { } found)
                     return found;
             }
@@ -81,11 +108,33 @@ public sealed record XmpLook(string? Name, double Amount, string? LookTableDiges
         return null;
     }
 
+    /// <summary>Files under <paramref name="dir"/>; stops quietly if the folder goes away mid-scan.</summary>
+    private static IEnumerable<string> SafeEnumerate(string dir, EnumerationOptions options)
+    {
+        IEnumerator<string> e;
+        try { e = Directory.EnumerateFiles(dir, "*.xmp", options).GetEnumerator(); }
+        catch (IOException) { yield break; }
+        catch (UnauthorizedAccessException) { yield break; }
+        using (e)
+        {
+            while (true)
+            {
+                try { if (!e.MoveNext()) yield break; }
+                catch (IOException) { yield break; }
+                catch (UnauthorizedAccessException) { yield break; }
+                yield return e.Current;
+            }
+        }
+    }
+
     private static XmpLookTable? FromDocument(XDocument doc, string name, string digest)
     {
+        // The table name is matched in either case (native parses the fingerprint either way).
+        static bool Named(XName n, string name) => n.Namespace == CrsNs && string.Equals(n.LocalName, name, StringComparison.OrdinalIgnoreCase);
         foreach (var element in doc.Descendants())
         {
-            string? text = element.Attribute(CrsNs + name)?.Value ?? element.Element(CrsNs + name)?.Value;
+            string? text = element.Attributes().FirstOrDefault(at => Named(at.Name, name))?.Value
+                ?? element.Elements().FirstOrDefault(e => Named(e.Name, name))?.Value;
             if (text is null) continue;
             if (XmpBigTable.DecodeLookTable(text) is { } table
                 && string.Equals(XmpBigTable.Digest(table), digest, StringComparison.OrdinalIgnoreCase))

@@ -11,9 +11,14 @@ namespace DngSharp.Dng.Sdk.Render;
 /// <param name="Table">The look table, or null when the look has none or it was not found.</param>
 /// <param name="ToneCurve">Point curve in 0-1 (input, output) with increasing input, or null.</param>
 /// <param name="MissingTableDigest">The digest of a look table the look names but that was not found.</param>
+/// <param name="Amount">The look's amount from the XMP. Not applied: the render always uses the full look.</param>
+/// <param name="Unsupported">Look parameters in the XMP that the render does not apply (e.g. RGBTable, ConvertToGrayscale).</param>
 public sealed record CreativeLook(string? Name, HueSatMap? Table, (double Input, double Output)[]? ToneCurve,
-    string? MissingTableDigest = null)
+    string? MissingTableDigest = null, double Amount = 1.0, IReadOnlyList<string>? Unsupported = null)
 {
+    /// <summary>Whether the look's curve is used in this render: not for an HDR (overrange) profile.</summary>
+    public static bool CurveApplies(PreparedNegative n, RenderSettings s) => !DngRenderer.IsHdrOutput(n, s);
+
     /// <summary>
     /// The look in an XMP packet (<see cref="XmpLook"/>), its table taken from the packet or the first
     /// <c>.xmp</c> under <paramref name="searchDirectories"/> that holds it. Null when the packet has no look.
@@ -30,7 +35,7 @@ public sealed record CreativeLook(string? Name, HueSatMap? Table, (double Input,
             if (table is null) missing = digest;
         }
         var curve = look.ToneCurve?.Select(p => (p.Input / 255.0, p.Output / 255.0)).ToArray();
-        return new CreativeLook(look.Name, table, curve, missing);
+        return new CreativeLook(look.Name, table, curve, missing, look.Amount, look.Unsupported);
     }
 
     /// <summary>The base tone curve followed by this look's curve on sRGB-gamma values, or the base when there is none.</summary>

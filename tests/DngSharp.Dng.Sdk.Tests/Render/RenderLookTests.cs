@@ -56,14 +56,27 @@ public class RenderLookTests
         var n = Prepare();
         var baseInputs = DngRenderer.BuildInputs(n, new RenderSettings());
         var look = DngRenderer.BuildInputs(n, new RenderSettings(Look: new CreativeLook("Test", null, Curve01)));
-        var spline = new SplineSolver(Curve01);
         foreach (double x in new[] { 0.0, 0.001, 0.02, 0.1, 0.3, 0.6, 0.9, 1.0 })
         {
-            double expected = SrgbLinear(spline.Evaluate(Stage3Renderer.SrgbGamma(baseInputs.ToneCurve(x))));
+            // Expected from an independent natural spline, not the code under test.
+            double expected = SrgbLinear(SplineSolverTests.NaturalSpline(Curve01, Stage3Renderer.SrgbGamma(baseInputs.ToneCurve(x))));
             Assert.Equal(expected, look.ToneCurve(x), 9);
             // The sampled points (used by the GPU) follow the same curve.
-            Assert.Equal(expected, HdrToneMapper.EvaluateCurve(x, look.CurvePoints), 3);
+            Assert.Equal(expected, HdrToneMapper.EvaluateCurve(x, look.CurvePoints), 5);
         }
+    }
+
+    [Fact]
+    public void Look_curve_is_left_out_for_an_hdr_profile()
+    {
+        var n = Prepare();
+        var hdr = new DngSharp.Dng.Sdk.Imaging.Profile.DngCameraProfile { DynamicRange = ProfileDynamicRange.HighDynamicRange };
+        hdr.Illuminants.Add(n.Profile!.Illuminants[0]);
+        var a = DngRenderer.BuildInputs(n, new RenderSettings(ProfileOverride: hdr));
+        var b = DngRenderer.BuildInputs(n, new RenderSettings(ProfileOverride: hdr, Look: new CreativeLook("Test", null, Curve01)));
+        Assert.Equal(a.CurvePoints, b.CurvePoints);
+        Assert.False(CreativeLook.CurveApplies(n, new RenderSettings(ProfileOverride: hdr)));
+        Assert.True(CreativeLook.CurveApplies(n, new RenderSettings()));
     }
 
     [Fact]
