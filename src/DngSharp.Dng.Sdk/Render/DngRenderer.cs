@@ -521,14 +521,22 @@ public static class DngRenderer
     }
 
     private const string XmpTiffNamespace = "http://ns.adobe.com/tiff/1.0/";
+    private const string RdfNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+
+    /// <summary>Native refuses an XMP block larger than this (dng_negative.cpp, "XMP block too large").</summary>
+    private const int MaxXmpBytes = 128 * 1024 * 1024;
 
     /// <summary>
-    /// <c>tiff:Orientation</c> from an XMP packet when it holds 1–8, else null. Reads the namespace, not the prefix,
-    /// in attribute or element form. A packet that does not parse gives null.
+    /// <c>tiff:Orientation</c> from an XMP packet when it holds 1–8, else null. The whole packet must parse, as native
+    /// parses it before reading any property (a packet that does not parse is dropped, dng_metadata::SetXMP). Only a
+    /// property of a top-level <c>rdf:Description</c> counts, as an attribute or a child element (a qualified value is
+    /// read from <c>rdf:value</c>); the namespace decides, not the prefix. The value is read like native's
+    /// <c>Get_uint32</c> (<c>sscanf ("%u")</c>).
     /// </summary>
     internal static uint? XmpOrientation(ReadOnlySpan<byte> packet)
     {
-        if (packet.IsEmpty) return null;
+        if (packet.IsEmpty || packet.Length > MaxXmpBytes) return null;
+        string? value = null;
         try
         {
             var settings = new System.Xml.XmlReaderSettings
@@ -540,23 +548,76 @@ public static class DngRenderer
             };
             using var text = new MemoryStream(packet.ToArray());
             using var reader = System.Xml.XmlReader.Create(text, settings);
+            int rdfDepth = -1, descriptionDepth = -1;
             while (reader.Read())
             {
+                if (reader.NodeType == System.Xml.XmlNodeType.EndElement)
+                {
+                    if (reader.Depth == descriptionDepth) descriptionDepth = -1;
+                    else if (reader.Depth == rdfDepth) rdfDepth = -1;
+                    continue;
+                }
                 if (reader.NodeType != System.Xml.XmlNodeType.Element) continue;
-                if (reader.NamespaceURI == XmpTiffNamespace && reader.LocalName == "Orientation")
-                    return Orientation1To8(reader.ReadElementContentAsString());
-                if (reader.GetAttribute("Orientation", XmpTiffNamespace) is { } attribute)
-                    return Orientation1To8(attribute);
+
+                if (reader.NamespaceURI == RdfNamespace && reader.LocalName == "RDF")
+                {
+                    if (!reader.IsEmptyElement) rdfDepth = reader.Depth;
+                }
+                else if (rdfDepth >= 0 && reader.Depth == rdfDepth + 1
+                    && reader.NamespaceURI == RdfNamespace && reader.LocalName == "Description")
+                {
+                    value ??= reader.GetAttribute("Orientation", XmpTiffNamespace);
+                    if (!reader.IsEmptyElement) descriptionDepth = reader.Depth;
+                }
+                else if (descriptionDepth >= 0 && reader.Depth == descriptionDepth + 1
+                    && reader.NamespaceURI == XmpTiffNamespace && reader.LocalName == "Orientation")
+                {
+                    string property = PropertyValue(reader);
+                    value ??= property;
+                }
             }
         }
         catch (System.Xml.XmlException)
         {
             return null;
         }
-        return null;
+        return value is null ? null : Orientation1To8(value);
     }
 
-    private static uint? Orientation1To8(string value) =>
-        uint.TryParse(value.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out uint v)
-            && v is >= 1 and <= 8 ? v : null;
+    /// <summary>A simple property's text, or the <c>rdf:value</c> of a qualified one. Leaves the reader on its end.</summary>
+    private static string PropertyValue(System.Xml.XmlReader reader)
+    {
+        if (reader.IsEmptyElement) return string.Empty;
+        using var sub = reader.ReadSubtree();
+        sub.Read(); // the property element
+        var simple = new System.Text.StringBuilder();
+        string? qualified = null;
+        while (sub.Read())
+        {
+            if (sub.Depth != 1) continue;
+            if (sub.NodeType is System.Xml.XmlNodeType.Text or System.Xml.XmlNodeType.CDATA or System.Xml.XmlNodeType.SignificantWhitespace or System.Xml.XmlNodeType.Whitespace)
+                simple.Append(sub.Value);
+            else if (sub.NodeType == System.Xml.XmlNodeType.Element && sub.NamespaceURI == RdfNamespace && sub.LocalName == "value")
+                qualified ??= sub.ReadElementContentAsString();
+        }
+        return qualified ?? simple.ToString();
+    }
+
+    /// <summary>Native <c>Get_uint32</c>: <c>sscanf ("%u")</c>, then accepted only when 1–8.</summary>
+    private static uint? Orientation1To8(string value)
+    {
+        int i = 0;
+        while (i < value.Length && char.IsWhiteSpace(value[i])) i++;
+        bool negative = false;
+        if (i < value.Length && (value[i] == '+' || value[i] == '-')) negative = value[i++] == '-';
+        ulong v = 0;
+        int digits = 0;
+        while (i < value.Length && value[i] is >= '0' and <= '9' && v <= uint.MaxValue)
+        {
+            v = v * 10 + (uint)(value[i++] - '0');
+            digits++;
+        }
+        if (digits == 0 || negative) return null; // %u of a negative number wraps far outside 1-8
+        return v is >= 1 and <= 8 ? (uint)v : null;
+    }
 }
