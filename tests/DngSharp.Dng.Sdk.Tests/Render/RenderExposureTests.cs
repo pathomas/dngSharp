@@ -106,49 +106,67 @@ public class RenderExposureTests
     }
 
     /// <summary>
-    /// Opt-in (not native): a negative exposure as a linear gain before the ramp, so values above white in a float
-    /// (HDR merge) negative come back under it instead of clipping first. The ramp's white becomes 2^-exposure and the
-    /// negative-exposure tone is off.
+    /// Opt-in (not native): a negative exposure darkens linearly. The ramp's white becomes 2^-exposure and the
+    /// negative-exposure tone, which keeps white at white, is off.
     /// </summary>
     [Theory]
     [InlineData(-1.0)]
     [InlineData(-3.27)]
-    public void Scale_before_clipping_moves_the_ramp_white_for_a_negative_exposure(double ev)
+    public void Linear_negative_exposure_moves_the_ramp_white(double ev)
     {
         var n = Prepare();
         var native = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev));
-        var scaled = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev, ScaleBeforeClipping: true));
+        var linear = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev, LinearNegativeExposure: true));
 
         Assert.False(native.ExposureTone.IsNop);
-        Assert.True(scaled.ExposureTone.IsNop);
+        Assert.True(linear.ExposureTone.IsNop);
         double white = System.Math.Pow(2.0, -(ev + n.Shared.BaselineExposure));
-        Assert.Equal(1.0 / (white - scaled.Ramp.Black), scaled.Ramp.Slope, 9);
-        Assert.Equal(native.Ramp.Black, scaled.Ramp.Black, 12);
-        Assert.True(scaled.Ramp.Slope < native.Ramp.Slope);
+        Assert.Equal(1.0 / (white - linear.Ramp.Black), linear.Ramp.Slope, 9);
+        Assert.Equal(native.Ramp.Black, linear.Ramp.Black, 12);
     }
 
     [Theory]
     [InlineData(0.0)]
     [InlineData(0.58)]
-    public void Scale_before_clipping_changes_nothing_without_a_negative_exposure(double ev)
+    public void Linear_negative_exposure_changes_nothing_without_a_negative_exposure(double ev)
     {
         var n = Prepare();
         var native = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev));
-        var scaled = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev, ScaleBeforeClipping: true));
-        Assert.Equal(native.Ramp.Slope, scaled.Ramp.Slope);
-        Assert.Equal(native.ExposureTone.IsNop, scaled.ExposureTone.IsNop);
+        var linear = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev, LinearNegativeExposure: true));
+        Assert.Equal(native.Ramp.Slope, linear.Ramp.Slope);
+        Assert.Equal(native.Ramp.Black, linear.Ramp.Black);
+        Assert.Equal(native.ExposureTone.IsNop, linear.ExposureTone.IsNop);
     }
 
+    /// <summary>
+    /// Full render of white (1.0) and of values above it (3.0): native's tone keeps white near white; the linear mode
+    /// darkens it, and both clip above-white values to the same output as white (camera-white clip, as native).
+    /// </summary>
     [Fact]
-    public void Scale_before_clipping_keeps_highlights_above_white()
+    public void Linear_negative_exposure_darkens_white_and_still_clips_above_it()
     {
         var n = Prepare();
-        var scaled = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: -2.0, ScaleBeforeClipping: true));
-        var native = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: -2.0));
-        // A value at twice the white point: native clips it to the same output as white; the scaled ramp does not.
-        double w = System.Math.Pow(2.0, -n.Shared.BaselineExposure);
-        Assert.Equal(native.Ramp.Evaluate(w), native.Ramp.Evaluate(2 * w), 9);
-        Assert.True(scaled.Ramp.Evaluate(2 * w) > scaled.Ramp.Evaluate(w) + 0.1);
+        var img = new DngSharp.Dng.Sdk.Imaging.SimpleImage(n.Stage3.Bounds, 3u, DngSharp.Dng.Sdk.Pixels.PixelType.Float32);
+        var tile = img.GetTile(img.Bounds);
+        var f = tile.AsTypedSpan<float>();
+        for (int r = 0; r < (int)img.Bounds.H; r++)
+            for (int c = 0; c < (int)img.Bounds.W; c++)
+                for (uint p = 0; p < 3; p++)
+                    f[(int)(tile.OffsetBytes(r, c, p) / 4)] = c == 1 ? 3.0f : 1.0f;
+        img.WriteTile(tile);
+        var bright = n.WithStage3(img);
+
+        static float At(DngSharp.Dng.Sdk.Imaging.SimpleImage o, int c)
+        {
+            var t = o.GetTile(o.Bounds);
+            return t.AsTypedSpan<float>()[(int)(t.OffsetBytes(0, c, 1) / 4)];
+        }
+        var native = DngRenderer.RenderLinear(bright, new RenderSettings(Exposure: -2.0));
+        var linear = DngRenderer.RenderLinear(bright, new RenderSettings(Exposure: -2.0, LinearNegativeExposure: true));
+        Assert.True(At(native, 0) > 0.9f, $"native white {At(native, 0)}");
+        Assert.True(At(linear, 0) < 0.6f, $"linear white {At(linear, 0)}");
+        Assert.Equal(At(native, 0), At(native, 1), 6);
+        Assert.Equal(At(linear, 0), At(linear, 1), 6);
     }
 
     [Fact]
@@ -161,7 +179,7 @@ public class RenderExposureTests
         var fromXmp = Cli.ParseOptions(["-xmp-exposure", "in.dng"]);
         Assert.True(fromXmp.XmpExposure);
         Assert.Equal(0.0, fromXmp.Exposure);
-        Assert.False(fromXmp.ScaleBeforeClipping);
-        Assert.True(Cli.ParseOptions(["-scale-before-clipping", "in.dng"]).ScaleBeforeClipping);
+        Assert.False(fromXmp.LinearNegativeExposure);
+        Assert.True(Cli.ParseOptions(["-linear-exposure", "in.dng"]).LinearNegativeExposure);
     }
 }

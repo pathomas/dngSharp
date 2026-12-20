@@ -16,6 +16,12 @@
   Raw's installed profiles, plus its ToneCurvePV2012) as an opt-in render setting, measured against the reference
   JPEGs; for the float HDR merges, render both ways (native exposure, and a linear pre-scale that recovers
   highlights) and compare. Other develop settings (Highlights, Shadows, Vibrance, HSL) stay out of scope.
+  Done: big-table decoder (`8736c95`, `9d05a69`); look render on CPU and GPU, `-xmp-look` (`ba17949`; mean dE76
+  3.65 -> 2.11 and 3.38 -> 2.07 on the two files with no other edits); `-linear-exposure` (`213950d`, renamed after review; 34.2 -> 18.7 and 24.8 -> 11.8 on the -3.27 / -2.58 EV
+  HDR merges). A true gain before the camera-white clip was tried and dropped: these merges are clipped at the white level
+  in the raw data, so it turns clipped green magenta (dE 30.9 / 27.1). Under discussion with the user: an alternative to
+  clipping that approximates an HDR look (highlight reconstruction / soft roll-off). Open: look amount, crs:RGBTable looks, crs:ConvertToGrayscale,
+  re-rendering the CPU/GPU test sets with the new options.
 
 - `extra-camera-profiles` **[low priority]** — `ExtraCameraProfiles` (0xC6F5) is not read. Sample
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a

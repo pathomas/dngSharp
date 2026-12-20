@@ -112,9 +112,10 @@ public sealed class PreparedNegative
 /// Render exposure in stops (native <c>dng_render::SetExposure</c>), added to the total baseline exposure for the
 /// exposure ramp and the negative-exposure tone. 0 is native dng_validate's render.
 /// </param>
-/// <param name="ScaleBeforeClipping">
-/// Not native: a negative total exposure becomes a linear gain before the ramp (white = 2^-exposure, no negative-exposure
-/// tone), so a float negative's values above white come back instead of clipping first. False is native's render.
+/// <param name="LinearNegativeExposure">
+/// Not native: a negative total exposure darkens linearly (the ramp's white moves to 2^-exposure; no negative-exposure
+/// tone), instead of native's tone, which keeps white at white. Values are still clipped at the camera white first, so
+/// nothing above white is recovered and clipped highlights stay neutral. False is native's render.
 /// </param>
 /// <param name="Look">A Lightroom creative look to apply (not native; see <see cref="CreativeLook"/>). Null is native's render.</param>
 public sealed record RenderSettings(
@@ -123,7 +124,7 @@ public sealed record RenderSettings(
     DngCameraProfile? ProfileOverride = null,
     double Exposure = 0.0,
     CreativeLook? Look = null,
-    bool ScaleBeforeClipping = false);
+    bool LinearNegativeExposure = false);
 
 /// <summary>
 /// The DNG → RGB render chain. <see cref="Prepare"/> does the slow decode,
@@ -327,9 +328,9 @@ public static class DngRenderer
         // Native exposure ramp with shadow recovery, then negative-exposure darkening.
         // Native: exposure = fParams.Exposure () + fBaselineExposure. The gain-map weight keeps the baseline alone.
         double exposure = s.Exposure + baselineExposure;
-        // Opt-in scale before clipping: a negative exposure moves the white point instead of darkening after it.
-        bool scaleBeforeClipping = s.ScaleBeforeClipping && exposure < 0.0;
-        double white = 1.0 / System.Math.Pow(2.0, scaleBeforeClipping ? exposure : System.Math.Max(0.0, exposure));
+        // Opt-in linear negative exposure: the white point moves instead of the white-preserving negative-exposure tone.
+        bool linearNegative = s.LinearNegativeExposure && exposure < 0.0;
+        double white = 1.0 / System.Math.Pow(2.0, linearNegative ? exposure : System.Math.Max(0.0, exposure));
         // Output-referred files and DefaultBlackRender = None use no shadow ramp (native fShadows = 0).
         // Otherwise fShadows = 5.0, scaled by the file's ShadowScale, in units of 0.001. Native also multiplies by
         // Stage3Gain (2^BaselineExposure) because it applies that gain before the ramp; our raw-domain ramp carries the
@@ -337,7 +338,7 @@ public static class DngRenderer
         double shadows = n.OutputReferred || profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
         double black = System.Math.Min(shadows * n.Shared.ShadowScale * 0.001, 0.99 * white);
         var ramp = new ExposureRamp(white, black, black, overrange);
-        var exposureTone = new ExposureTone(scaleBeforeClipping ? 0.0 : exposure);
+        var exposureTone = new ExposureTone(linearNegative ? 0.0 : exposure);
 
         // Tone curve: the profile curve if present; otherwise ACR3 (or identity for output-referred files).
         (double Input, double Output)[] curvePoints;

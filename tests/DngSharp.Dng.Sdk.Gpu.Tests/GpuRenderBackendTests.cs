@@ -385,6 +385,17 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         Assert.False(new GpuRenderBackend(gpu.Pipeline).CanRender(Negative(Profile(withCurve: true)), s));
     }
 
+    [Fact]
+    public void Gpu_matches_cpu_with_a_linear_negative_exposure()
+    {
+        var n = Negative(Profile(withCurve: true));
+        var s = new RenderSettings(Exposure: -1.5, LinearNegativeExposure: true);
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = new GpuRenderBackend(gpu.Pipeline).RenderRgb8(n, s);
+        Assert.True(MaxDifference(cpu, dev) <= 2, $"max code difference {MaxDifference(cpu, dev)}");
+        Assert.True(MaxDifference(cpu, new CpuRenderBackend().RenderRgb8(n, new RenderSettings(Exposure: -1.5))) > 5);
+    }
+
     [Theory]
     [InlineData(0.58)]
     [InlineData(-0.75)]
