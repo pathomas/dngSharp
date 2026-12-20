@@ -19,7 +19,7 @@ public enum ProfileDynamicRange : uint
 public enum GainTableSource
 {
     None,
-    /// <summary>Legacy <c>ProfileGainTableMap</c> in the Raw IFD (DNG 1.3).</summary>
+    /// <summary>Legacy <c>ProfileGainTableMap</c> (0xCD2D, added in DNG 1.6) in the Raw IFD.</summary>
     RawIfdLegacy,
     /// <summary><c>ProfileGainTableMap2</c> in IFD 0 (DNG 1.7).</summary>
     Ifd0,

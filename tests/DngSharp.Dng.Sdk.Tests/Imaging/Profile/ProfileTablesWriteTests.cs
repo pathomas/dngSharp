@@ -221,10 +221,48 @@ public class ProfileTablesWriteTests
     [Fact]
     public void Copy_with_a_legacy_gain_map_keeps_the_version()
     {
-        // A legacy (Raw IFD, DNG 1.3) gain map is not written by CameraProfileWriter, so it needs no 1.7.
+        // A legacy (Raw IFD, 0xCD2D) gain map is not written by CameraProfileWriter, so it needs no 1.7.
         var profile = PlainProfile();
         profile.SetGainMap(GainTableSource.RawIfdLegacy, GainMap(bigEndian: false));
         Assert.Equal(new byte[] { 1, 4, 0, 0 }, VersionOf(Copy(SyntheticDngBuilder.BuildGradientLeftToRightDng(16, 16), profile)));
+    }
+
+    [Fact]
+    public void Copy_with_a_replacement_profile_keeps_the_legacy_gain_table_map()
+    {
+        // The legacy ProfileGainTableMap (0xCD2D, DNG 1.6) belongs to the negative in native
+        // (negative.HasProfileGainTableMap ()), not to the profile, so replacing the profile must not remove it.
+        var payload = Enumerable.Range(0, 88).Select(i => (byte)i).ToArray();
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, planes: 3,
+            dngVersion: [1, 6, 0, 0],
+            configureIfd: (ifd, be) => ifd.Entries.Add(TagBuilder.Undefined(DngTagCode.ProfileGainTableMap, payload)));
+
+        var copy = Copy(dng, PlainProfile());
+        using var stream = DngMemoryStream.Wrap(copy);
+        var container = DngContainer.Parse(stream);
+        var e = container.TopLevelIfds[0].Find(DngTagCode.ProfileGainTableMap);
+        Assert.NotNull(e);
+        Assert.Equal(payload, CameraProfileReader.ReadTagBytes(stream, e!).ToArray());
+    }
+
+    [Fact]
+    public void Raising_the_version_replaces_a_zero_backward_version()
+    {
+        // Native reads DNGBackwardVersion 0.0.0.0 as absent (dng_shared.cpp: fDNGBackwardVersion == 0 takes the default).
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, planes: 3,
+            dngVersion: [1, 4, 0, 0],
+            configureIfd: (ifd, be) =>
+            {
+                ifd.Entries.RemoveAll(e => e.Tag == DngTagCode.DNGBackwardVersion);
+                ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, [0, 0, 0, 0]));
+            });
+        var copy = Copy(dng, Profile(bigEndian: false));
+
+        using var stream = DngMemoryStream.Wrap(copy);
+        var container = DngContainer.Parse(stream);
+        var entries = container.TopLevelIfds[0].Entries.Where(x => x.Tag == DngTagCode.DNGBackwardVersion).ToList();
+        Assert.Single(entries);
+        Assert.Equal(new byte[] { 1, 4, 0, 0 }, CameraProfileReader.ReadTagBytes(stream, entries[0]).ToArray());
     }
 
     [Fact]

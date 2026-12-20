@@ -35,7 +35,8 @@ public static class DngCopier
         DngTagCode.ColorMatrix3, DngTagCode.ForwardMatrix3,
         DngTagCode.IlluminantData1, DngTagCode.IlluminantData2, DngTagCode.IlluminantData3,
         DngTagCode.ProfileDynamicRange, DngTagCode.ProfileGroupName, DngTagCode.ProfileEmbedPolicy,
-        DngTagCode.ProfileGainTableMap, DngTagCode.ProfileGainTableMap2, DngTagCode.RGBTables,
+        // The legacy ProfileGainTableMap (0xCD2D) is not here: native keeps it with the negative, not the profile.
+        DngTagCode.ProfileGainTableMap2, DngTagCode.RGBTables,
     ];
 
     /// <summary>
@@ -146,6 +147,29 @@ public static class DngCopier
         return r;
     }
 
+    /// <summary>
+    /// The DNGVersion to write when the replacement profile needs a newer one than the source has, and the
+    /// DNGBackwardVersion to write with it when the source's is implicit. Native reads an absent or zero
+    /// DNGBackwardVersion as DNGVersion &amp; 0xFFFF0000 (dng_shared.cpp), so raising DNGVersion alone would raise it
+    /// too; the copy writes the source's effective value (at least 1.0) instead. Null when nothing is raised.
+    /// </summary>
+    private static (byte[] Version, byte[]? Backward)? PlanVersionRaise(DngStream source, TiffIfd ifd0, DngCameraProfile profile)
+    {
+        if (RequiredVersion(profile) is not { } required || ifd0.Find(DngTagCode.DNGVersion) is not { } versionEntry)
+            return null;
+        var sourceVersion = CameraProfileReader.ReadTagBytes(source, versionEntry).ToArray();
+        if (!IsBelow(sourceVersion, required)) return null;
+
+        bool backwardImplicit = ifd0.Find(DngTagCode.DNGBackwardVersion) is not { } b
+            || CameraProfileReader.ReadTagBytes(source, b).ToArray().All(x => x == 0);
+        if (!backwardImplicit) return (required, null);
+
+        byte major = sourceVersion.Length > 0 ? sourceVersion[0] : (byte)1;
+        byte minor = sourceVersion.Length > 1 ? sourceVersion[1] : (byte)0;
+        if (major < 1) (major, minor) = (1, 0);
+        return (required, [major, minor, 0, 0]);
+    }
+
     /// <summary>True when a DNGVersion (major, minor, patch, build; missing bytes count as 0) is below <paramref name="required"/>.</summary>
     private static bool IsBelow(ReadOnlySpan<byte> version, byte[] required)
     {
@@ -181,6 +205,7 @@ public static class DngCopier
         var dst = new TiffIfdToWrite();
         // Rewritten white-balance tags replace the source entries of the same tag; others are kept.
         var gainEntries = cameraGains is not null ? GainEntries(source, src, cameraGains, bigEndian) : null;
+        var versionRaise = replaceProfile is not null ? PlanVersionRaise(source, src, replaceProfile) : null;
         var countsEntries = new Dictionary<DngTagCode, TiffIfdEntry>();
 
         foreach (var e in src.Entries)
@@ -257,25 +282,17 @@ public static class DngCopier
             }
 
             // A replacement profile's features set a minimum DNGVersion, as native's writer raises it; a newer
-            // version stays. DNGBackwardVersion is not changed: native raises it only for how the pixel data and
-            // opcodes are encoded, which a copy keeps.
-            if (replaceProfile is not null && e.Tag == DngTagCode.DNGVersion
-                && RequiredVersion(replaceProfile) is { } required
-                && CameraProfileReader.ReadTagBytes(source, e).ToArray() is var sourceVersion
-                && IsBelow(sourceVersion, required))
+            // version stays. Native raises DNGBackwardVersion only for how pixels and opcodes are encoded, which a
+            // copy keeps, so the source's effective backward version is kept (written out when it was implicit).
+            if (e.Tag == DngTagCode.DNGVersion && versionRaise is { } raise)
             {
-                dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, required));
-                // Native reads a missing DNGBackwardVersion as DNGVersion & 0xFFFF0000 (dng_shared.cpp), so raising
-                // DNGVersion would raise it too. Write the source's effective backward version explicitly.
-                if (src.Find(DngTagCode.DNGBackwardVersion) is null)
-                {
-                    byte major = sourceVersion.Length > 0 ? sourceVersion[0] : (byte)1;
-                    byte minor = sourceVersion.Length > 1 ? sourceVersion[1] : (byte)0;
-                    if (major < 1) (major, minor) = (1, 0);
-                    dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, [major, minor, 0, 0]));
-                }
+                dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, raise.Version));
+                if (raise.Backward is { } backward)
+                    dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, backward));
                 continue;
             }
+            if (e.Tag == DngTagCode.DNGBackwardVersion && versionRaise?.Backward is not null)
+                continue; // replaced next to DNGVersion above
 
             dst.Entries.Add(CopyEntry(source, e));
         }
