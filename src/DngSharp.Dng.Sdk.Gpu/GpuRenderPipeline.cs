@@ -497,8 +497,6 @@ public sealed class GpuRenderPipeline : IDisposable
             p.GainFrameLeft = frame.L;
             p.GainFrameHeight = frame.H;
             p.GainFrameWidth = frame.W;
-            p.GainOffsetX = render.GainOffsetX;
-            p.GainOffsetY = render.GainOffsetY;
 
             gainEntries = new float[gm.PointsV * gm.PointsH * gm.NumTablePoints];
             for (int v = 0; v < gm.PointsV; v++)
@@ -506,6 +504,12 @@ public sealed class GpuRenderPipeline : IDisposable
                     for (int t = 0; t < gm.NumTablePoints; t++)
                         gainEntries[(v * gm.PointsH + h) * gm.NumTablePoints + t] = gm.Entry(v, h, t);
         }
+
+        // The render window's position in the uncropped frame. The RGB-table masks need it as well as the gain map,
+        // so it is set whether or not there is a gain map (it was set only with one, which moved the masks by the
+        // ActiveArea origin when a file had RGB tables and no gain map).
+        p.GainOffsetX = render.GainOffsetX;
+        p.GainOffsetY = render.GainOffsetY;
 
         var (cin, cout) = SplitCurve(render.ToneCurve);
         using var tableBuf = UploadArray(table);

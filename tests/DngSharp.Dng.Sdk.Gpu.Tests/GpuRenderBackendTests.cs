@@ -207,6 +207,55 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         Assert.True(changed > cpu.Length / 10, $"RGB tables changed only {changed} of {cpu.Length} codes");
     }
 
+    // Plan 2026-12-19 Task 6 (TODO gpu-rgb-tables-origin-test): the ActiveArea does not start at (0, 0), so the
+    // render's frame and the mask coordinates carry an offset. The GPU must agree with the CPU, and the CPU with
+    // the same negative at origin (0, 0).
+    [Theory]
+    [InlineData(RgbTableComposite.WeightedSum)]
+    [InlineData(RgbTableComposite.Sequential)]
+    public void Gpu_matches_cpu_with_masked_rgb_tables_off_origin(RgbTableComposite composite)
+    {
+        const int top = 24, left = 16;
+        PreparedNegative Build(int t, int l)
+        {
+            var n = Negative(RgbTablesProfile(composite, encoded: false));
+            return new PreparedNegative
+            {
+                Stage3 = n.Stage3,
+                Shared = n.Shared,
+                Profile = n.Profile,
+                UncroppedBounds = new DngRect(t, l, t + H, l + W),
+                Stage3OriginX = l,
+                Stage3OriginY = t,
+                SemanticMasks =
+                [
+                    Mask("sky", (r, c) => c / (float)(W - 1)),
+                    Mask("person", (r, c) => r / (float)(H - 1)),
+                ],
+            };
+        }
+
+        var s = new RenderSettings();
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+        var offOrigin = Build(top, left);
+        Assert.True(gpuBackend.CanRender(offOrigin, s));
+
+        var cpu = new CpuRenderBackend().RenderRgb8(offOrigin, s);
+        var dev = gpuBackend.RenderRgb8(offOrigin, s);
+        int max = 0;
+        for (int i = 0; i < cpu.Length; i++) max = System.Math.Max(max, System.Math.Abs(cpu[i] - dev[i]));
+        Assert.True(max <= 2, $"max code difference {max}");
+
+        // The frame offset must not move the masks: the CPU render equals the one at origin (0, 0).
+        Assert.Equal(new CpuRenderBackend().RenderRgb8(Build(0, 0), s), cpu);
+
+        // Guard: the tables change the render.
+        var without = new CpuRenderBackend().RenderRgb8(Negative(Profile(withCurve: true)), s);
+        int changed = 0;
+        for (int i = 0; i < cpu.Length; i++) if (System.Math.Abs(cpu[i] - without[i]) > 5) changed++;
+        Assert.True(changed > cpu.Length / 10, $"RGB tables changed only {changed} of {cpu.Length} codes");
+    }
+
     [Fact]
     public void Gpu_declines_hdr_and_look_table()
     {
