@@ -2,7 +2,7 @@
 
 > Last updated: 2026-12-18.
 > See `PORTING_PLAN.md` for phased plan and `STATUS.md` for current build/test state.
-> Open work is planned in `docs/plans/2026-12-18-remaining-work-plan.md`.
+> Open work is planned in `docs/plans/2026-12-19-dngsharp-open-items.md` (earlier: `2026-12-18-remaining-work-plan.md`).
 
 ---
 
