@@ -36,6 +36,12 @@ public class GoldenCopierGainTests(ITestOutputHelper output)
             return;
         }
 
+        // The captured native render is only evidence for the copier as it is now if the copier still writes the
+        // same file: copy sample 04 again in memory and compare the white-balance tags with the captured copy.
+        var captured = Path.Combine(Dir, "sample.dng");
+        Assert.True(File.Exists(captured), "sample.dng missing next to the captured render");
+        Assert.Equal(WhiteBalanceTags(File.ReadAllBytes(captured)), WhiteBalanceTags(CopyNow()));
+
         var native = GoldenTiffReader.ReadRawDouble(golden, out uint nw, out uint nh, out uint nplanes);
 
         using var stream = DngFileStream.OpenRead(Source);
@@ -69,10 +75,37 @@ public class GoldenCopierGainTests(ITestOutputHelper output)
         double meanPlain = dePlain.Average();
         output.WriteLine($"20_copier_gains: {w}x{h}  mean dE {mean:F3}  p99 {p99:F3}  max {max:F3}  (without the gains: mean {meanPlain:F3})");
 
-        // Golden thresholds (GoldenRenderedDiffTests). The plain render must be clearly further away, or the
-        // gains are not being tested.
-        Assert.True(mean <= 1.0, $"mean dE {mean:F3} exceeds 1.0");
-        Assert.True(p99 <= 3.0, $"p99 dE {p99:F3} exceeds 3.0");
+        // Measured 2026-12-19: mean 0.003, p99 0.000, max 1.102. Pinned with margin, well below the general golden
+        // thresholds (1.0 / 3.0): sample 04's exposure factor m is 1/0.95, and losing it (about 0.07 stops) must fail
+        // here. The plain render must be clearly further away, or the gains are not being tested.
+        Assert.True(mean <= 0.1, $"mean dE {mean:F3} exceeds 0.1");
+        Assert.True(p99 <= 0.5, $"p99 dE {p99:F3} exceeds 0.5");
         Assert.True(meanPlain > 5 * mean + 0.5, $"without the gains mean dE {meanPlain:F3} is too close to {mean:F3}");
+    }
+
+    private static byte[] CopyNow()
+    {
+        using var src = DngFileStream.OpenRead(Source);
+        var container = DngContainer.Parse(src);
+        var memory = new MemoryStream();
+        using (var dest = new DngStream(memory, container.Header.BigEndian, leaveOpen: true))
+            DngSharp.Dng.Sdk.Writer.DngCopier.Copy(src, container, dest, replaceProfile: null,
+                cameraGains: DngSharp.Dng.Sdk.Math.DngVector.Of(1.1, 1.0, 0.95));
+        return memory.ToArray();
+    }
+
+    /// <summary>The raw bytes of IFD 0's AnalogBalance and AsShotNeutral, as written.</summary>
+    private static string WhiteBalanceTags(byte[] file)
+    {
+        using var stream = DngMemoryStream.Wrap(file);
+        var container = DngContainer.Parse(stream);
+        var parts = new List<string>();
+        foreach (var tag in new[] { DngSharp.Dng.Sdk.Tiff.DngTagCode.AnalogBalance, DngSharp.Dng.Sdk.Tiff.DngTagCode.AsShotNeutral })
+        {
+            var e = container.TopLevelIfds[0].Find(tag);
+            parts.Add(e is null ? $"{tag}: none"
+                : $"{tag}: {e.Type} {Convert.ToHexString(DngSharp.Dng.Sdk.Imaging.Profile.CameraProfileReader.ReadTagBytes(stream, e).Span)}");
+        }
+        return string.Join("; ", parts);
     }
 }
