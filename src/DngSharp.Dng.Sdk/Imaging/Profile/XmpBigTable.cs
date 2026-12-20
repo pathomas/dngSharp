@@ -5,10 +5,14 @@ using DngSharp.Dng.Sdk.Render;
 namespace DngSharp.Dng.Sdk.Imaging.Profile;
 
 /// <summary>
-/// A look table as native <c>dng_look_table</c> holds it: a hue/sat/val map with its value encoding, the amount
-/// range a look may be applied at, and flags.
+/// A look table as native <c>dng_look_table</c> holds it: a hue/sat/val map (whose <see cref="HueSatMap.ValueEncoding"/>
+/// is the table's encoding), the amount range a look may be applied at, and flags.
 /// </summary>
-public sealed record XmpLookTable(HueSatMap Map, ProfileTableEncoding Encoding, double MinAmount, double MaxAmount, uint Flags);
+public sealed record XmpLookTable(HueSatMap Map, double MinAmount, double MaxAmount, uint Flags)
+{
+    /// <summary>The table's value encoding: the map's own, so the digest and the render cannot disagree.</summary>
+    public ProfileTableEncoding Encoding => Map.ValueEncoding;
+}
 
 /// <summary>
 /// Native <c>dng_big_table</c> text form, as Camera Raw stores tables in XMP (<c>crs:Table_&lt;digest&gt;</c>): a
@@ -132,6 +136,11 @@ public static class XmpBigTable
         {
             return null;
         }
+        catch (IOException)
+        {
+            // ZLibException (e.g. a preset-dictionary header): native's uncompress returns an error.
+            return null;
+        }
     }
 
     /// <summary>The compressed form of <paramref name="stream"/>: size, then zlib (native <c>EncodeAsBinary</c>).</summary>
@@ -203,7 +212,7 @@ public static class XmpBigTable
 
             uint flags = pos + 4 <= s.Length ? U32(s) : 0u;
             var map = new HueSatMap((int)hue, (int)sat, (int)val, data) { ValueEncoding = (ProfileTableEncoding)encoding };
-            return new XmpLookTable(map, (ProfileTableEncoding)encoding, minAmount, maxAmount, flags);
+            return new XmpLookTable(map, minAmount, maxAmount, flags);
         }
         catch (FormatException)
         {

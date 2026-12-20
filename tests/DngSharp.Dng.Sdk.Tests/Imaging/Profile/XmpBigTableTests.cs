@@ -19,7 +19,7 @@ public class XmpBigTableTests
             data[i + 1] = 1f + (i % 5) * 0.05f;
             data[i + 2] = 1f - (i % 7) * 0.02f;
         }
-        return new XmpLookTable(new HueSatMap(hue, sat, val, data) { ValueEncoding = encoding }, encoding, min, max, flags);
+        return new XmpLookTable(new HueSatMap(hue, sat, val, data) { ValueEncoding = encoding }, min, max, flags);
     }
 
     private static float[] Data(HueSatMap m)
@@ -84,6 +84,8 @@ public class XmpBigTableTests
         Assert.Null(XmpBigTable.Decompress(wrongSize));
         Assert.Null(XmpBigTable.Decompress(compressed.AsSpan(0, 4)));
         Assert.Null(XmpBigTable.Decompress([5, 0, 0, 0, 1, 2, 3, 4, 5]));
+        // A zlib header asking for a preset dictionary: native's uncompress fails, so no table.
+        Assert.Null(XmpBigTable.Decompress([5, 0, 0, 0, 0x78, 0xBB, 0, 0, 0, 1, 1, 2, 3]));
     }
 
     [Theory]
@@ -149,12 +151,22 @@ public class XmpBigTableTests
     /// Camera Raw's installed Adobe Color profile, when present: its table decodes and its MD5 matches the digest that
     /// names it, so the port reads Adobe's tables as native does.
     /// </summary>
-    [Fact]
+    private const string AdobeColorPath = @"C:\ProgramData\Adobe\CameraRaw\Settings\Adobe\Profiles\Adobe Raw\Adobe Color.xmp";
+
+    /// <summary>A fact that is skipped (not passed) when Camera Raw's Adobe Color profile is not installed.</summary>
+    private sealed class AdobeColorFactAttribute : FactAttribute
+    {
+        public AdobeColorFactAttribute()
+        {
+            if (!File.Exists(AdobeColorPath)) Skip = "Camera Raw's Adobe Color profile is not installed.";
+        }
+    }
+
+    [AdobeColorFact]
     public void Installed_adobe_color_table_matches_its_digest()
     {
-        const string path = @"C:\ProgramData\Adobe\CameraRaw\Settings\Adobe\Profiles\Adobe Raw\Adobe Color.xmp";
+        const string path = AdobeColorPath;
         const string digest = "E1095149FDB39D7A057BAB208837E2E1";
-        if (!File.Exists(path)) return; // Camera Raw not installed on this machine.
 
         var doc = System.Xml.Linq.XDocument.Load(path);
         System.Xml.Linq.XNamespace crs = "http://ns.adobe.com/camera-raw-settings/1.0/";
@@ -163,5 +175,8 @@ public class XmpBigTableTests
         var table = XmpBigTable.DecodeLookTable(text);
         Assert.NotNull(table);
         Assert.Equal(digest, XmpBigTable.Digest(table!));
+        // Re-serialising gives the exact stream Adobe wrote.
+        Assert.Equal(XmpBigTable.Decompress(XmpBigTable.AsciiToBinary(text)), XmpBigTable.LookTableStream(table!));
+        Assert.Equal((36, 16, 16, ProfileTableEncoding.Linear), (table!.Map.HueDivisions, table.Map.SatDivisions, table.Map.ValDivisions, table.Encoding));
     }
 }
