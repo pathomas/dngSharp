@@ -23,6 +23,16 @@
   clipping that approximates an HDR look (highlight reconstruction / soft roll-off). Open: look amount, crs:RGBTable looks, crs:ConvertToGrayscale,
   re-rendering the CPU/GPU test sets with the new options.
 
+- `highlight-rolloff` **[parked by the user 2026-12-19; come back to it later]** — An alternative to clipping that
+  approximates what an HDR render would look like for images that are not HDR. Findings so far: the test HDR merges
+  (e.g. IMG_0908-HDR, IMG_0920-HDR) are clipped at the white level in the raw floats (max about 1.01x, 18% of green at
+  the ceiling), so there is nothing above white to recover; the look has to be reconstructed. Native clips each camera
+  channel at the camera white before the matrix, which keeps clipped areas neutral; a gain before that clip turns
+  clipped green magenta (patch kept in the session scratchpad as camera-gain.patch). Ideas: rebuild clipped channels
+  from the unclipped ones, desaturate toward white as channels near clipping, and a soft highlight shoulder instead of
+  the hard clip. Open question for the user, which decides the design: SDR output on an ordinary screen (compress the
+  highlights into range) or HDR output for an HDR display (extend them, like Lightroom's HDR output)?
+
 - `extra-camera-profiles` **[low priority]** — `ExtraCameraProfiles` (0xC6F5) is not read. Sample
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
