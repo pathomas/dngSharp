@@ -466,7 +466,8 @@ static class Cli
             if (opts.HdrMode)
             {
                 Console.WriteLine("  Encoding HDR WebP ...");
-                var floatBytes = Upright(linearRgb.GetTile(linearRgb.Bounds).Memory.ToArray(), 3 * sizeof(float));
+                // SimpleImage keeps its planes apart; the encoder wants interleaved R, G, B float32 per pixel.
+                var floatBytes = Upright(DngSharp.Dng.Sdk.Pixels.PixelKernels.ToInterleavedBytes(linearRgb.Buffer), 3 * sizeof(float));
                 webpBytes = WebPEncoder.EncodeHdr(floatBytes, w, h);
             }
             else

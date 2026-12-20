@@ -111,6 +111,76 @@ public class OrientationTagDngTests
         Assert.Null(ifd.Find(DngTagCode.Orientation));
     }
 
+    /// <summary>Runs the CLI with output arguments and decodes the result to (red, blue) per pixel.</summary>
+    private static (Func<int, int, (double R, double B)> At, int Width, int Height) Decode(string[] output, string extension)
+    {
+        var dngPath = Path.Combine(Path.GetTempPath(), $"dng_orient_all_{Guid.NewGuid():N}.dng");
+        var outPath = Path.Combine(Path.GetTempPath(), $"dng_orient_all_{Guid.NewGuid():N}.{extension}");
+        try
+        {
+            File.WriteAllBytes(dngPath, Fixture(6));
+            var args = new List<string> { output[0], outPath };
+            args.AddRange(output.Skip(1));
+            args.Add(dngPath);
+            Assert.Equal(0, Cli.Run([.. args]));
+
+            if (extension == "tif")
+            {
+                var samples = Golden.GoldenTiffReader.ReadRawDouble(outPath, out uint w, out uint h, out uint planes);
+                Assert.Equal(3u, planes);
+                int tw = (int)w;
+                return ((x, y) => (samples[(y * tw + x) * 3], samples[(y * tw + x) * 3 + 2]), tw, (int)h);
+            }
+
+            var bitmap = SKBitmap.Decode(File.ReadAllBytes(outPath));
+            Assert.NotNull(bitmap);
+            var pixels = new (double, double)[bitmap.Width * bitmap.Height];
+            for (int y = 0; y < bitmap.Height; y++)
+                for (int x = 0; x < bitmap.Width; x++)
+                {
+                    var c = bitmap.GetPixel(x, y);
+                    pixels[y * bitmap.Width + x] = (c.Red, c.Blue);
+                }
+            int bw = bitmap.Width, bh = bitmap.Height;
+            bitmap.Dispose();
+            return ((x, y) => pixels[y * bw + x], bw, bh);
+        }
+        finally
+        {
+            if (File.Exists(dngPath)) File.Delete(dngPath);
+            if (File.Exists(outPath)) File.Delete(outPath);
+        }
+    }
+
+    // Orientation 6 (row 0 right, column 0 top): stored columns run down the picture and stored rows run right
+    // to left. The fixture's red follows the stored column and its blue the stored row, so upright the red rises
+    // downward and the blue rises leftward. A scrambled or unturned image breaks one of these.
+    [Theory]
+    [InlineData(new[] { "-tif" }, "tif")]
+    [InlineData(new[] { "-tif", "-16" }, "tif")]
+    [InlineData(new[] { "-jpeg" }, "jpg")]
+    [InlineData(new[] { "-png" }, "png")]
+    [InlineData(new[] { "-webp" }, "webp")]
+    [InlineData(new[] { "-webp", "-hdr" }, "webp")]
+    public void Every_cli_output_is_turned_upright(string[] output, string extension)
+    {
+        var (at, w, h) = Decode(output, extension);
+        Assert.Equal((Height, Width), (w, h));
+
+        // Compare averages over the middle of each edge, so JPEG noise does not matter.
+        double Mean(Func<(double R, double B), double> pick, int x0, int x1, int y0, int y1)
+        {
+            double sum = 0; int n = 0;
+            for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) { sum += pick(at(x, y)); n++; }
+            return sum / n;
+        }
+        int q = w / 4, r = h / 4;
+        double redTop = Mean(p => p.R, q, w - q, 0, 3), redBottom = Mean(p => p.R, q, w - q, h - 3, h);
+        double blueLeft = Mean(p => p.B, 0, 3, r, h - r), blueRight = Mean(p => p.B, w - 3, w, r, h - r);
+        Assert.True(redBottom > redTop * 1.5, $"red top {redTop:F3}, bottom {redBottom:F3}");
+        Assert.True(blueLeft > blueRight * 1.5, $"blue left {blueLeft:F3}, right {blueRight:F3}");
+    }
+
     [Fact]
     public void Library_render_stays_in_stored_order()
     {
