@@ -269,11 +269,13 @@ public static class SyntheticDngBuilder
         bool bigEndian = false,
         MaskedRgbTables? rgbTables = null,
         byte[]? dngVersion = null,
-        ushort[]? mainPixels = null)
+        ushort[]? mainPixels = null,
+        Action<TiffIfdToWrite, bool>? configureIfd = null)
     {
         var pixels = mainPixels ?? new ushort[size * size * 3];
         return BuildLinearRawDng(pixels, size, size, planes: 3, bigEndian: bigEndian, dngVersion: dngVersion, configureIfd: (ifd, be) =>
         {
+            configureIfd?.Invoke(ifd, be);
             if (rgbTables is not null)
             {
                 var tag = rgbTables.ToBytes(be);
