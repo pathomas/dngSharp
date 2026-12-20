@@ -58,6 +58,11 @@ Backlog cct-robertson-low-temp, extra-camera-profiles, synthetic fixtures (not t
 
 Tasks 1–7 are independent of each other, except that Task 5 builds on the fixture from Task 4.
 
+**Reordered 2026-12-19 (after Task 4):** Task 7 runs before Task 5. Native resamples a mask in its own sample
+type (8- and 16-bit through the fixed-point path of `dng_resample.cpp`, Float32 through the float path), and the
+managed reader converts every mask to Float32 at read time. Keeping the file's sample type first (Task 7) lets
+Task 5 port the fixed-point path exactly. New order after Task 4: Task 7, Task 5, Task 6, Task 8.
+
 ---
 
 ## Task 1: Copier white-balance override
