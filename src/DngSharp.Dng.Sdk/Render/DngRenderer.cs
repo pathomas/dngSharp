@@ -503,13 +503,60 @@ public static class DngRenderer
         return null;
     }
 
-    /// <summary>TIFF Orientation (1–8) from IFD 0, or 1 (normal) if absent.</summary>
+    /// <summary>
+    /// TIFF Orientation (1–8), as native resolves it: IFD 0's Orientation when it holds 1–8 (dng_negative.cpp sets the
+    /// base orientation only then), else the embedded XMP <c>tiff:Orientation</c> when it holds 1–8
+    /// (<c>dng_xmp::SyncOrientation</c> with xmpIsMaster false, <c>dng_xmp::HasOrientation</c>), else 1 (normal).
+    /// </summary>
     private static uint ReadOrientation(DngContainer container, DngStream stream)
     {
         if (container.TopLevelIfds.Count == 0) return 1;
-        var entry = container.TopLevelIfds[0].Find(DngTagCode.Orientation);
-        if (entry is null) return 1;
-        uint v = entry.GetScalarUInt(stream.BigEndian);
-        return v is >= 1 and <= 8 ? v : 1;
+        var ifd0 = container.TopLevelIfds[0];
+        if (ifd0.Find(DngTagCode.Orientation) is { } entry && entry.GetScalarUInt(stream.BigEndian) is var v and >= 1 and <= 8)
+            return v;
+        if (ifd0.Find(DngTagCode.XMP) is { } xmp
+            && XmpOrientation(Imaging.Profile.CameraProfileReader.ReadTagBytes(stream, xmp).Span) is { } fromXmp)
+            return fromXmp;
+        return 1;
     }
+
+    private const string XmpTiffNamespace = "http://ns.adobe.com/tiff/1.0/";
+
+    /// <summary>
+    /// <c>tiff:Orientation</c> from an XMP packet when it holds 1–8, else null. Reads the namespace, not the prefix,
+    /// in attribute or element form. A packet that does not parse gives null.
+    /// </summary>
+    internal static uint? XmpOrientation(ReadOnlySpan<byte> packet)
+    {
+        if (packet.IsEmpty) return null;
+        try
+        {
+            var settings = new System.Xml.XmlReaderSettings
+            {
+                DtdProcessing = System.Xml.DtdProcessing.Prohibit,
+                XmlResolver = null,
+                IgnoreComments = true,
+                IgnoreProcessingInstructions = true,
+            };
+            using var text = new MemoryStream(packet.ToArray());
+            using var reader = System.Xml.XmlReader.Create(text, settings);
+            while (reader.Read())
+            {
+                if (reader.NodeType != System.Xml.XmlNodeType.Element) continue;
+                if (reader.NamespaceURI == XmpTiffNamespace && reader.LocalName == "Orientation")
+                    return Orientation1To8(reader.ReadElementContentAsString());
+                if (reader.GetAttribute("Orientation", XmpTiffNamespace) is { } attribute)
+                    return Orientation1To8(attribute);
+            }
+        }
+        catch (System.Xml.XmlException)
+        {
+            return null;
+        }
+        return null;
+    }
+
+    private static uint? Orientation1To8(string value) =>
+        uint.TryParse(value.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out uint v)
+            && v is >= 1 and <= 8 ? v : null;
 }

@@ -275,6 +275,20 @@ static void WriteGoldenOrientationFixtures()
         File.WriteAllBytes(dngPath, dng);
         Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
     }
+
+    // No Orientation tag; the embedded XMP says tiff:Orientation 6. Native falls back to the XMP value
+    // (dng_xmp::SyncOrientation), so the render turns as orientation 6 does.
+    {
+        string dir = Path.Combine(repoRoot, "tests", "golden", "21_orientation_xmp6");
+        Directory.CreateDirectory(dir);
+        const string xmp = "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">"
+            + "<rdf:Description rdf:about=\"\" xmlns:tiff=\"http://ns.adobe.com/tiff/1.0/\" tiff:Orientation=\"6\"/></rdf:RDF></x:xmpmeta>";
+        byte[] dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, width, height, planes: 3, bigEndian: false,
+            configureIfd: (ifd, be) => ifd.Entries.Add(TagBuilder.Undefined(DngTagCode.XMP, System.Text.Encoding.UTF8.GetBytes(xmp))));
+        string dngPath = Path.Combine(dir, "sample.dng");
+        File.WriteAllBytes(dngPath, dng);
+        Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
+    }
 }
 
 // ── Golden copier-gain fixture (--golden-copier-gains) ──────────────────
