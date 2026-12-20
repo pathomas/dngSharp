@@ -119,7 +119,7 @@ public class ProfileTablesWriteTests
     }
 
     [Fact]
-    public void Copy_with_rgb_tables_raises_a_version_1_4_file_to_1_6()
+    public void Copy_with_rgb_tables_raises_a_version_1_4_file_to_1_7()
     {
         var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);
         var profile = Profile(bigEndian: false);
@@ -130,13 +130,16 @@ public class ProfileTablesWriteTests
         var version = container.TopLevelIfds[0].Find(DngTagCode.DNGVersion)!;
         var bytes = CameraProfileReader.ReadTagBytes(stream, version).Span;
 
-        Assert.Equal(new byte[] { 1, 6, 0, 0 }, bytes.ToArray());
+        // Native: a profile with RGB tables (or a gain table map, or HDR) uses 1.7 features
+        // (dng_camera_profile::Uses_1_7_Features), and the writer raises DNGVersion to 1.7.
+        Assert.Equal(new byte[] { 1, 7, 0, 0 }, bytes.ToArray());
         Assert.NotNull(StripReader.ReadStage1(stream, container, Registry()).CameraProfile?.RgbTables);
     }
 
     [Theory]
-    [InlineData(1, 5, 1, 6)]   // just below 1.6: raised
-    [InlineData(1, 6, 1, 6)]   // exactly 1.6: kept
+    [InlineData(1, 5, 1, 7)]   // below 1.7: raised
+    [InlineData(1, 6, 1, 7)]   // 1.6 is not enough for a profile with 1.7 features: raised
+    [InlineData(1, 7, 1, 7)]   // exactly 1.7: kept
     public void Copy_with_rgb_tables_sets_the_version_boundary_correctly(byte major, byte minor, byte outMajor, byte outMinor)
     {
         var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[64 * 64 * 3], 64, 64, planes: 3,
@@ -154,14 +157,61 @@ public class ProfileTablesWriteTests
     public void Copy_with_rgb_tables_keeps_a_newer_version()
     {
         var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[64 * 64 * 3], 64, 64, planes: 3,
-            dngVersion: new byte[] { 1, 7, 0, 0 });
+            dngVersion: new byte[] { 1, 7, 1, 0 });
 
         var copy = Copy(dng, Profile(bigEndian: false));
-        using var stream = DngMemoryStream.Wrap(copy);
-        var container = DngContainer.Parse(stream);
-        var bytes = CameraProfileReader.ReadTagBytes(stream, container.TopLevelIfds[0].Find(DngTagCode.DNGVersion)!).Span;
+        Assert.Equal(new byte[] { 1, 7, 1, 0 }, VersionOf(copy));
+    }
 
-        Assert.Equal(new byte[] { 1, 7, 0, 0 }, bytes.ToArray());
+    private static byte[] VersionOf(byte[] file)
+    {
+        using var stream = DngMemoryStream.Wrap(file);
+        var container = DngContainer.Parse(stream);
+        return CameraProfileReader.ReadTagBytes(stream, container.TopLevelIfds[0].Find(DngTagCode.DNGVersion)!).ToArray();
+    }
+
+    private static DngCameraProfile PlainProfile(int illuminants = 1)
+    {
+        var profile = new DngCameraProfile { Name = "Plain" };
+        double[] kelvins = [2856, 6504, 4000];
+        for (int i = 0; i < illuminants; i++)
+            profile.Illuminants.Add(new CalibrationIlluminant
+            {
+                Kelvin = kelvins[i],
+                ColorMatrix = DngSharp.Dng.Sdk.Math.DngMatrix.Matrix3x3(1, 0, 0, 0, 1, 0, 0, 0, 1),
+            });
+        return profile;
+    }
+
+    // Native DNGVersion rules for a written profile (dng_image_writer.cpp WriteDNGWithMetadata):
+    // Uses_1_7_Features (gain table map, RGB tables, HDR) -> 1.7; Uses_1_6_Features (triple illuminant) -> 1.6;
+    // otherwise the version is not raised for the profile.
+    [Fact]
+    public void Copy_with_a_gain_table_map_profile_raises_to_1_7()
+    {
+        var profile = PlainProfile();
+        profile.SetGainMap(GainTableSource.CameraProfileIfd, GainMap(bigEndian: false));
+        Assert.Equal(new byte[] { 1, 7, 0, 0 }, VersionOf(Copy(SyntheticDngBuilder.BuildGradientLeftToRightDng(16, 16), profile)));
+    }
+
+    [Fact]
+    public void Copy_with_an_hdr_profile_raises_to_1_7()
+    {
+        var profile = PlainProfile();
+        profile.DynamicRange = ProfileDynamicRange.HighDynamicRange;
+        Assert.Equal(new byte[] { 1, 7, 0, 0 }, VersionOf(Copy(SyntheticDngBuilder.BuildGradientLeftToRightDng(16, 16), profile)));
+    }
+
+    [Fact]
+    public void Copy_with_a_triple_illuminant_profile_raises_to_1_6()
+    {
+        Assert.Equal(new byte[] { 1, 6, 0, 0 }, VersionOf(Copy(SyntheticDngBuilder.BuildGradientLeftToRightDng(16, 16), PlainProfile(3))));
+    }
+
+    [Fact]
+    public void Copy_with_a_plain_profile_keeps_the_version()
+    {
+        Assert.Equal(new byte[] { 1, 4, 0, 0 }, VersionOf(Copy(SyntheticDngBuilder.BuildGradientLeftToRightDng(16, 16), PlainProfile(2))));
     }
 
     [Fact]

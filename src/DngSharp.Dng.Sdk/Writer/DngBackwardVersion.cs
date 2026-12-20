@@ -7,9 +7,15 @@ namespace DngSharp.Dng.Sdk.Writer;
 
 /// <summary>
 /// Per-spec features that bump the required <c>DNGBackwardVersion</c>.
-/// Mirrors the <c>SetBackwardVersion</c> logic in <c>dng_image_writer</c>.
 /// Each entry is the minimum version a reader must claim in order to
 /// understand the corresponding feature.
+/// <para><b>Does not match native.</b> Native's writer (dng_image_writer.cpp WriteDNGWithMetadata) raises
+/// DNGBackwardVersion only for how the pixel data and opcodes are encoded: opcode lists' minimum versions,
+/// CFA layout 6 and above, floating point, transparency masks and compressed 32-bit integers, and lossy
+/// compression codes. Semantic masks, RGB tables, gain table maps, a third illuminant, HDR profiles, depth
+/// maps and the other 1.5–1.7 features here raise DNGVersion instead, never DNGBackwardVersion. Nothing in
+/// the SDK calls this; <see cref="DngCopier"/> applies native's DNGVersion rules itself. Whether to remove
+/// this type or rewrite it to native's rules is open (TODO <c>dng-backward-version-wiring</c>).</para>
 /// </summary>
 public static class DngBackwardVersion
 {

@@ -137,8 +137,32 @@ public static class DngCopier
     }
 
     /// <summary>True for a DNGVersion (major, minor, patch, build) below 1.6.</summary>
-    private static bool IsBelow16(ReadOnlySpan<byte> v) =>
-        v.Length >= 2 && (v[0] < 1 || (v[0] == 1 && v[1] < 6));
+    private static bool IsBelow(ReadOnlySpan<byte> version, byte[] required)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            byte v = i < version.Length ? version[i] : (byte)0;
+            if (v != required[i]) return v < required[i];
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The DNGVersion a profile needs, as native's DNG writer raises it (dng_image_writer.cpp
+    /// WriteDNGWithMetadata): 1.7 when the profile uses 1.7 features (<c>dng_camera_profile::Uses_1_7_Features</c>:
+    /// a gain table map, RGB tables, or an HDR dynamic range), else 1.6 when it uses 1.6 features
+    /// (<c>Uses_1_6_Features</c>: a triple-illuminant model), else null. Custom illuminant data
+    /// (<c>Requires_1_6_Reader</c>) is not represented in the managed profile.
+    /// </summary>
+    internal static byte[]? RequiredVersion(DngCameraProfile profile)
+    {
+        if (profile.GainMap is not null || profile.RgbTables is not null
+            || profile.DynamicRange == ProfileDynamicRange.HighDynamicRange)
+            return [1, 7, 0, 0];
+        if (profile.Illuminants.Count(i => i.ColorMatrix is not null) >= 3)
+            return [1, 6, 0, 0];
+        return null;
+    }
 
     private static TiffIfdToWrite BuildIfd(DngStream source, DngStream dest, TiffIfd src, bool bigEndian, bool bigTiff, DngCameraProfile? replaceProfile,
         DngVector? cameraGains = null)
@@ -221,11 +245,14 @@ public static class DngCopier
                 continue;
             }
 
-            // RGBTables is a DNG 1.6 tag. A copy that carries it must say it is at least 1.6; a newer version stays.
-            if (replaceProfile?.RgbTables is not null && e.Tag == DngTagCode.DNGVersion
-                && IsBelow16(CameraProfileReader.ReadTagBytes(source, e).Span))
+            // A replacement profile's features set a minimum DNGVersion, as native's writer raises it; a newer
+            // version stays. DNGBackwardVersion is not changed: native raises it only for how the pixel data and
+            // opcodes are encoded, which a copy keeps.
+            if (replaceProfile is not null && e.Tag == DngTagCode.DNGVersion
+                && RequiredVersion(replaceProfile) is { } required
+                && IsBelow(CameraProfileReader.ReadTagBytes(source, e).Span, required))
             {
-                dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, [1, 6, 0, 0]));
+                dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, required));
                 continue;
             }
 
