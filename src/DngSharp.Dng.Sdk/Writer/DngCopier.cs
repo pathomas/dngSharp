@@ -60,9 +60,9 @@ public static class DngCopier
         ArgumentNullException.ThrowIfNull(dest);
 
         bool bigEndian = container.Header.BigEndian;
+        if (cameraGains is not null)
+            ValidateGains(cameraGains, PlaneCount(source, container.TopLevelIfds[0], bigEndian));
         var gains = cameraGains is not null && !IsUnit(cameraGains) ? cameraGains : null;
-        if (gains is not null)
-            ValidateGains(gains, PlaneCount(source, container.TopLevelIfds[0], bigEndian));
         dest.SetBigEndian(bigEndian);
 
         var ifds = new List<TiffIfdToWrite>(container.TopLevelIfds.Count);
@@ -101,7 +101,12 @@ public static class DngCopier
 
         // The raw image is the IFD whose NewSubFileType is 0: IFD 0 itself, or a SubIFD when IFD 0 is a preview.
         bool ifd0IsRaw = ifd0.Find(DngTagCode.NewSubFileType) is not { } t || t.GetScalarUInt(bigEndian) == 0;
-        if (ifd0IsRaw) return Samples(source, ifd0, bigEndian) ?? 3;
+        if (ifd0IsRaw)
+        {
+            int n0 = Samples(source, ifd0, bigEndian) ?? 3;
+            // A CFA image has one sample per pixel; its colour planes are the CFA's colours.
+            return n0 == 1 ? CfaPlanes(source, ifd0, bigEndian) : n0;
+        }
         foreach (var sub in ifd0.SubIfds)
             if (sub.Find(DngTagCode.NewSubFileType) is not { } st || st.GetScalarUInt(bigEndian) == 0)
             {
@@ -122,7 +127,8 @@ public static class DngCopier
     /// <summary>The source tag's RATIONAL values, or null when the tag is absent.</summary>
     private static double[]? ReadRationals(DngStream source, TiffIfd ifd, DngTagCode tag, bool bigEndian)
     {
-        if (ifd.Find(tag) is not { } e) return null;
+        // Native CheckTagType ignores either tag when it is not RATIONAL; so does this.
+        if (ifd.Find(tag) is not { } e || e.Type != TiffDataType.Rational) return null;
         var bytes = CameraProfileReader.ReadTagBytes(source, e).Span;
         int n = checked((int)e.Count);
         var values = new double[n];
@@ -137,18 +143,22 @@ public static class DngCopier
     }
 
     /// <summary>AnalogBalance and AsShotNeutral divided by the gains (AnalogBalance defaults to all ones).</summary>
-    private static IEnumerable<TiffEntryToWrite> GainEntries(DngStream source, TiffIfd ifd0, DngVector gains, bool bigEndian)
+    /// <summary>
+    /// AnalogBalance and AsShotNeutral divided by the gains. An AnalogBalance native would not use (absent, not
+    /// RATIONAL, wrong count, or an entry not above 0: native <c>SetAnalogBalance</c> clears it) counts as all
+    /// ones. An AsShotNeutral native would not use (not RATIONAL or wrong count) is not rewritten: the source
+    /// entry is kept, as native ignores it either way.
+    /// </summary>
+    private static List<TiffEntryToWrite> GainEntries(DngStream source, TiffIfd ifd0, DngVector gains, bool bigEndian)
     {
+        var entries = new List<TiffEntryToWrite>(2);
         var ab = ReadRationals(source, ifd0, DngTagCode.AnalogBalance, bigEndian);
-        if (ab is null || ab.Length != gains.Count) ab = Enumerable.Repeat(1.0, gains.Count).ToArray();
-        yield return TagBuilder.URationalArray(DngTagCode.AnalogBalance, Divide(ab, gains), bigEndian);
+        if (ab is null || ab.Length != gains.Count || ab.Any(v => !(v > 0))) ab = Enumerable.Repeat(1.0, gains.Count).ToArray();
+        entries.Add(TagBuilder.URationalArray(DngTagCode.AnalogBalance, Divide(ab, gains), bigEndian));
 
-        if (ReadRationals(source, ifd0, DngTagCode.AsShotNeutral, bigEndian) is { } neutral)
-        {
-            if (neutral.Length != gains.Count)
-                throw new DngException(DngError.BadFormat, $"AsShotNeutral has {neutral.Length} values; the image has {gains.Count} colour planes.");
-            yield return TagBuilder.URationalArray(DngTagCode.AsShotNeutral, Divide(neutral, gains), bigEndian);
-        }
+        if (ReadRationals(source, ifd0, DngTagCode.AsShotNeutral, bigEndian) is { } neutral && neutral.Length == gains.Count)
+            entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, Divide(neutral, gains), bigEndian));
+        return entries;
     }
 
     private static double[] Divide(double[] values, DngVector gains)
@@ -166,6 +176,8 @@ public static class DngCopier
         DngVector? cameraGains = null)
     {
         var dst = new TiffIfdToWrite();
+        // Rewritten white-balance tags replace the source entries of the same tag; others are kept.
+        var gainEntries = cameraGains is not null ? GainEntries(source, src, cameraGains, bigEndian) : null;
         var countsEntries = new Dictionary<DngTagCode, TiffIfdEntry>();
 
         foreach (var e in src.Entries)
@@ -179,7 +191,7 @@ public static class DngCopier
             if (replaceProfile is not null && ProfileTags.Contains(e.Tag))
                 continue;
 
-            if (cameraGains is not null && e.Tag is DngTagCode.AnalogBalance or DngTagCode.AsShotNeutral)
+            if (gainEntries is not null && gainEntries.Any(g => g.Tag == e.Tag))
                 continue;
 
             if (e.Tag is DngTagCode.StripOffsets or DngTagCode.TileOffsets)
@@ -255,8 +267,8 @@ public static class DngCopier
         if (replaceProfile is not null)
             dst.Entries.AddRange(CameraProfileWriter.BuildEntries(replaceProfile, bigEndian));
 
-        if (cameraGains is not null)
-            dst.Entries.AddRange(GainEntries(source, src, cameraGains, bigEndian));
+        if (gainEntries is not null)
+            dst.Entries.AddRange(gainEntries);
 
         return dst;
     }

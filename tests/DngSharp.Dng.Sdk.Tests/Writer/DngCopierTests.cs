@@ -392,6 +392,75 @@ public class DngCopierTests
         Assert.NotEqual(Render(dng, new RenderSettings()), viaCopy); // the gains do change the render
     }
 
+    /// <summary>IFD 0's RATIONAL values for a tag, read directly (null when absent).</summary>
+    private static double[]? Rationals(byte[] file, DngTagCode tag)
+    {
+        using var stream = DngMemoryStream.Wrap(file);
+        var container = DngContainer.Parse(stream);
+        var e = container.TopLevelIfds[0].Find(tag);
+        if (e is null) return null;
+        Assert.Equal(TiffDataType.Rational, e.Type);
+        var bytes = CameraProfileReader.ReadTagBytes(stream, e).ToArray();
+        var v = new double[e.Count];
+        for (int i = 0; i < v.Length; i++)
+            v[i] = (double)BitConverter.ToUInt32(bytes, i * 8) / BitConverter.ToUInt32(bytes, i * 8 + 4);
+        return v;
+    }
+
+    private static TiffEntryToWrite ShortArray(DngTagCode tag, ushort[] values, bool be) => TagBuilder.UInt16Array(tag, values, be);
+
+    [Fact]
+    public void Copy_with_gains_counts_the_cfa_colours_of_a_raw_image_in_ifd0()
+    {
+        // One sample per pixel in IFD 0 (a CFA layout), three CFA colours.
+        var px = new ushort[16 * 16];
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(px, 16, 16, 1, configureIfd: (ifd, be) =>
+            ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.CFAPlaneColor, [0, 1, 2])));
+
+        var copy = CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8));
+        Assert.Equal([0.8, 1.0, 1.25], Rationals(copy, DngTagCode.AnalogBalance)!.Select(v => System.Math.Round(v, 6)));
+    }
+
+    [Fact]
+    public void Copy_with_gains_treats_a_non_positive_analog_balance_as_absent()
+    {
+        // Native SetAnalogBalance clears an AnalogBalance whose smallest entry is not positive.
+        var dng = WhiteBalanceFixture(false, [1, 0, 1], [0.5, 1, 0.6], null);
+        var copy = CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8));
+        Assert.Equal([0.8, 1.0, 1.25], Rationals(copy, DngTagCode.AnalogBalance)!.Select(v => System.Math.Round(v, 6)));
+    }
+
+    [Fact]
+    public void Copy_with_gains_treats_a_non_rational_analog_balance_as_absent()
+    {
+        // Native CheckTagType ignores an AnalogBalance that is not RATIONAL.
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, 3, configureIfd: (ifd, be) =>
+        {
+            ifd.Entries.Add(ShortArray(DngTagCode.AnalogBalance, [2, 1, 2], be));
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, [0.5, 1, 0.6], be));
+        });
+        var copy = CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8));
+        Assert.Equal([0.8, 1.0, 1.25], Rationals(copy, DngTagCode.AnalogBalance)!.Select(v => System.Math.Round(v, 6)));
+        Assert.Equal([0.4, 1.0, 0.75], Rationals(copy, DngTagCode.AsShotNeutral)!.Select(v => System.Math.Round(v, 6)));
+    }
+
+    [Fact]
+    public void Copy_with_gains_keeps_an_as_shot_neutral_native_ignores()
+    {
+        // Native ignores an AsShotNeutral whose count is not the colour count; the copy keeps it as it is.
+        var dng = WhiteBalanceFixture(false, null, [0.5, 1], null);
+        var copy = CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8));
+        Assert.Equal([0.5, 1.0], Rationals(copy, DngTagCode.AsShotNeutral)!.Select(v => System.Math.Round(v, 6)));
+        Assert.Equal([0.8, 1.0, 1.25], Rationals(copy, DngTagCode.AnalogBalance)!.Select(v => System.Math.Round(v, 6)));
+    }
+
+    [Fact]
+    public void Copy_rejects_unit_gains_with_the_wrong_count()
+    {
+        var dng = WhiteBalanceFixture(false, null, [0.5, 1, 0.6], null);
+        Assert.Throws<ArgumentException>(() => CopyWithGains(dng, DngVector.Of(1, 1)));
+    }
+
     [Fact]
     public void Camera_gains_put_red_and_blue_on_planes_0_and_2()
     {
