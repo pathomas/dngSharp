@@ -107,6 +107,27 @@ public class HueSatMapWhiteTests
     }
 
     [Fact]
+    public void Illuminants_in_reverse_temperature_order_blend_the_same_way()
+    {
+        // Illuminant 1 is D65 and illuminant 2 is A: native swaps them to weight and flips the weight back
+        // (HueSatMapForWhite_Dual, reverseOrder), so the blend matches the same tables in the usual order.
+        var dng = Fixture([1.0, 1.0, 0.65], null);
+        var reversed = new DngCameraProfile { Name = "reversed" };
+        reversed.Illuminants.Add(new CalibrationIlluminant
+        {
+            Kelvin = KelvinD65, WhitePoint = XyCoord.D65, ColorMatrix = DngMatrix.Identity3x3(), HueSatMap = Map(0f),
+        });
+        reversed.Illuminants.Add(new CalibrationIlluminant
+        {
+            Kelvin = KelvinA, WhitePoint = XyCoord.StdA, ColorMatrix = DngMatrix.Identity3x3(), HueSatMap = Map(30f),
+        });
+
+        var (rendered, _) = Render(dng, reversed);
+        var (expected, _) = Render(dng, Profile(Map(30f), Map(0f)));
+        Assert.True(LargestDifference(rendered, expected) <= 1, $"largest code difference {LargestDifference(rendered, expected)}");
+    }
+
+    [Fact]
     public void An_unknown_calibration_temperature_uses_table_1()
     {
         var dng = Fixture([1.0, 1.0, 0.65], null);

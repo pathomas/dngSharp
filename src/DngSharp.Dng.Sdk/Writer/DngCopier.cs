@@ -86,6 +86,8 @@ public static class DngCopier
 
     private static void ValidateGains(DngVector g, int planes)
     {
+        if (planes == 0)
+            throw new ArgumentException("The image has no colour-plane count (no ColorMatrix1), so white-balance gains do not apply.", nameof(g));
         if (g.Count != planes)
             throw new ArgumentException($"Camera gains have {g.Count} values; the image has {planes} colour planes.", nameof(g));
         for (int i = 0; i < g.Count; i++)
@@ -94,11 +96,12 @@ public static class DngCopier
     }
 
     /// <summary>
-    /// Colour planes, as native sets them: ColorMatrix1's count / 3 (dng_shared.cpp, tcColorMatrix1). Without
-    /// ColorMatrix1 the image is monochrome: one plane.
+    /// Colour planes, as native sets them: ColorMatrix1's count / 3 pinned to <see cref="DngLimits.MaxColorPlanes"/>
+    /// (dng_shared.cpp, tcColorMatrix1). Without ColorMatrix1 the count is unknown (0) and native ignores the
+    /// white-balance tags (CheckColorImage), so gains are refused.
     /// </summary>
     private static int PlaneCount(DngStream source, TiffIfd ifd0, bool bigEndian) =>
-        ifd0.Find(DngTagCode.ColorMatrix1) is { } cm ? (int)System.Math.Max(1, cm.Count / 3) : 1;
+        ifd0.Find(DngTagCode.ColorMatrix1) is { } cm ? (int)System.Math.Min(cm.Count / 3, (ulong)DngLimits.MaxColorPlanes) : 0;
 
     /// <summary>
     /// The source tag's values, or null when the tag is absent or not numeric. Native logs a warning for a
@@ -124,8 +127,15 @@ public static class DngCopier
         if (ab is null || ab.Length != gains.Count || ab.Any(v => !(v > 0))) ab = Enumerable.Repeat(1.0, gains.Count).ToArray();
         entries.Add(TagBuilder.URationalArray(DngTagCode.AnalogBalance, Divide(ab, gains), bigEndian));
 
-        if (ReadRationals(source, ifd0, DngTagCode.AsShotNeutral, bigEndian) is { } neutral && neutral.Length == gains.Count)
-            entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, Divide(neutral, gains), bigEndian));
+        // Native keeps a neutral whose largest entry is above 0 (SetCameraNeutral), negative entries included; a
+        // neutral with a negative entry is written as SRATIONAL, as RATIONAL cannot hold it.
+        if (ReadRationals(source, ifd0, DngTagCode.AsShotNeutral, bigEndian) is { } neutral && neutral.Length == gains.Count && neutral.Max() > 0.0)
+        {
+            var divided = Divide(neutral, gains);
+            entries.Add(divided.Any(v => v < 0)
+                ? TagBuilder.SRationalArray(DngTagCode.AsShotNeutral, divided, bigEndian, denominator: 1000000)
+                : TagBuilder.URationalArray(DngTagCode.AsShotNeutral, divided, bigEndian));
+        }
         return entries;
     }
 

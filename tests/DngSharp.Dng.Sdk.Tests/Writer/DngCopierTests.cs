@@ -466,6 +466,22 @@ public class DngCopierTests
     }
 
     [Fact]
+    public void Copy_with_gains_writes_a_neutral_with_a_negative_entry_as_signed()
+    {
+        // Native keeps a neutral whose largest entry is above 0 (SetCameraNeutral), negative entries included.
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, 3, configureIfd: (ifd, be) =>
+            ifd.Entries.Add(TagBuilder.SRationalArray(DngTagCode.AsShotNeutral, [-0.01, 1, 0.6], be)));
+        var copy = CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8));
+
+        using var stream = DngMemoryStream.Wrap(copy);
+        var container = DngContainer.Parse(stream);
+        var e = container.TopLevelIfds[0].Find(DngTagCode.AsShotNeutral)!;
+        Assert.Equal(TiffDataType.SRational, e.Type);
+        var v = TiffValues.ToReal64(CameraProfileReader.ReadTagBytes(stream, e).Span, e.Type, (long)e.Count, container.Header.BigEndian)!;
+        Assert.Equal([-0.008, 1.0, 0.75], v.Select(x => System.Math.Round(x, 6)));
+    }
+
+    [Fact]
     public void Copy_rejects_unit_gains_with_the_wrong_count()
     {
         var dng = WhiteBalanceFixture(false, null, [0.5, 1, 0.6], null);

@@ -24,7 +24,13 @@ public class TiffValuesTests
         Assert.Equal([-0.5], R([.. U32(unchecked((uint)-1), bigEndian), .. U32(2, bigEndian)], TiffDataType.SRational, 1, bigEndian));
         Assert.Equal([1.5], R(F32(1.5f, bigEndian), TiffDataType.Float, 1, bigEndian));
         Assert.Equal([0.1], R(F64(0.1, bigEndian), TiffDataType.Double, 1, bigEndian));
+        Assert.Equal([7.0], R(U32(7, bigEndian), TiffDataType.Ifd, 1, bigEndian));
+        Assert.Equal([5000000000.0], R(U64(5000000000UL, bigEndian), TiffDataType.Long8, 1, bigEndian));
+        Assert.Equal([5000000000.0], R(U64(5000000000UL, bigEndian), TiffDataType.Ifd8, 1, bigEndian));
+        Assert.Equal([-9.0], R(U64(unchecked((ulong)-9L), bigEndian), TiffDataType.SLong8, 1, bigEndian));
     }
+
+    private static byte[] U64(ulong v, bool be) { var b = new byte[8]; if (be) BinaryPrimitives.WriteUInt64BigEndian(b, v); else BinaryPrimitives.WriteUInt64LittleEndian(b, v); return b; }
 
     [Fact]
     public void A_zero_denominator_gives_zero()

@@ -37,10 +37,13 @@ public class GoldenCopierGainTests(ITestOutputHelper output)
         }
 
         // The captured native render is only evidence for the copier as it is now if the copier still writes the
-        // same file: copy sample 04 again in memory and compare the white-balance tags with the captured copy.
-        var captured = Path.Combine(Dir, "sample.dng");
-        Assert.True(File.Exists(captured), "sample.dng missing next to the captured render");
-        Assert.Equal(WhiteBalanceTags(File.ReadAllBytes(captured)), WhiteBalanceTags(CopyNow()));
+        // same file: copy sample 04 again in memory and require it to equal the captured copy byte for byte.
+        // On a mismatch the white-balance tags are compared first, for a readable message.
+        var captured = File.ReadAllBytes(Path.Combine(Dir, "sample.dng"));
+        var now = CopyNow();
+        Assert.Equal(WhiteBalanceTags(captured), WhiteBalanceTags(now));
+        Assert.True(captured.AsSpan().SequenceEqual(now),
+            "the copier no longer writes the captured sample.dng; regenerate it and the native render (--golden-copier-gains)");
 
         var native = GoldenTiffReader.ReadRawDouble(golden, out uint nw, out uint nh, out uint nplanes);
 
