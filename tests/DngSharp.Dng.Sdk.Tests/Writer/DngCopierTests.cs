@@ -8,6 +8,7 @@ using DngSharp.Dng.Sdk.Math;
 using DngSharp.Dng.Sdk.Pipeline;
 using DngSharp.Dng.Sdk.Render;
 using DngSharp.Dng.Sdk.Tests.TestImages;
+using DngSharp.Dng.Sdk.Tiff;
 using DngSharp.Dng.Sdk.Writer;
 
 namespace DngSharp.Dng.Sdk.Tests.Writer;
@@ -155,6 +156,149 @@ public class DngCopierTests
         if (exif is null) return [];
         var ifd = DngSharp.Dng.Sdk.Container.TiffIfd.Read(stream, container.Header.BigTiff, exif.GetScalarUInt(stream.BigEndian));
         return ifd.Entries.Select(e => (ushort)e.Tag).ToList();
+    }
+
+    // ── camera gains (white balance written as AnalogBalance and AsShotNeutral) ──
+
+    private static byte[] CopyWithGains(byte[] dng, DngVector? gains)
+    {
+        using var src = DngMemoryStream.Wrap(dng);
+        var container = DngContainer.Parse(src);
+        var memory = new MemoryStream();
+        using (var dest = new DngStream(memory, container.Header.BigEndian, leaveOpen: true))
+            DngCopier.Copy(src, container, dest, replaceProfile: null, cameraGains: gains);
+        return memory.ToArray();
+    }
+
+    private static DngSharp.Dng.Sdk.Metadata.DngShared SharedOf(byte[] dng)
+    {
+        using var stream = DngMemoryStream.Wrap(dng);
+        var container = DngContainer.Parse(stream);
+        return DngRenderer.Prepare(stream, container, Registry()).Shared;
+    }
+
+    /// <summary>3-plane LinearRaw, values at most 0.7 of white so a 1.25 gain stays below the clip.</summary>
+    private static byte[] WhiteBalanceFixture(bool bigEndian, double[]? analogBalance, double[]? neutral, double[]? whiteXy)
+    {
+        const int w = 32, h = 16;
+        var px = new ushort[w * h * 3];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int i = (y * w + x) * 3;
+                px[i] = (ushort)(65535 * 0.7 * (x + 1) / w);
+                px[i + 1] = (ushort)(65535 * 0.5 * (y + 1) / h);
+                px[i + 2] = (ushort)(65535 * 0.6 * (x + y + 1) / (w + h));
+            }
+        return SyntheticDngBuilder.BuildLinearRawDng(px, w, h, 3, bigEndian, (ifd, be) =>
+        {
+            if (analogBalance is not null) ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AnalogBalance, analogBalance, be));
+            if (neutral is not null) ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, neutral, be));
+            if (whiteXy is not null) ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotWhiteXY, whiteXy, be));
+        });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Copy_with_gains_divides_analog_balance_and_neutral(bool bigEndian)
+    {
+        var dng = WhiteBalanceFixture(bigEndian, [1, 1, 1], [0.5, 1, 0.6], null);
+        var shared = SharedOf(CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8)));
+
+        Assert.NotNull(shared.AnalogBalance);
+        Assert.Equal(0.8, shared.AnalogBalance![0], 6);
+        Assert.Equal(1.0, shared.AnalogBalance[1], 6);
+        Assert.Equal(1.25, shared.AnalogBalance[2], 6);
+        Assert.NotNull(shared.AsShotNeutral);
+        Assert.Equal(0.4, shared.AsShotNeutral![0], 6);
+        Assert.Equal(1.0, shared.AsShotNeutral[1], 6);
+        Assert.Equal(0.75, shared.AsShotNeutral[2], 6);
+    }
+
+    [Fact]
+    public void Copy_with_gains_adds_analog_balance_when_absent()
+    {
+        var dng = WhiteBalanceFixture(false, null, [0.5, 1, 0.6], null);
+        Assert.Null(SharedOf(dng).AnalogBalance);
+
+        var shared = SharedOf(CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8)));
+        Assert.NotNull(shared.AnalogBalance);
+        Assert.Equal(0.8, shared.AnalogBalance![0], 6);
+        Assert.Equal(1.0, shared.AnalogBalance[1], 6);
+        Assert.Equal(1.25, shared.AnalogBalance[2], 6);
+    }
+
+    [Fact]
+    public void Copy_with_gains_leaves_as_shot_white_xy()
+    {
+        var dng = WhiteBalanceFixture(false, null, null, [0.3457, 0.3585]);
+        var shared = SharedOf(CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8)));
+
+        Assert.Null(shared.AsShotNeutral);
+        Assert.NotNull(shared.AsShotWhiteXy);
+        Assert.Equal(0.3457, shared.AsShotWhiteXy!.Value.X, 4);
+        Assert.Equal(0.3585, shared.AsShotWhiteXy.Value.Y, 4);
+        Assert.Equal(0.8, shared.AnalogBalance![0], 6);
+    }
+
+    [Fact]
+    public void Copy_with_unit_gains_is_byte_identical_to_copy_without()
+    {
+        var dng = WhiteBalanceFixture(false, [1, 1, 1], [0.5, 1, 0.6], null);
+        Assert.Equal(CopyWithGains(dng, null), CopyWithGains(dng, DngVector.Of(1, 1, 1)));
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(-1.0)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public void Copy_rejects_a_gain_that_is_not_finite_and_positive(double bad)
+    {
+        var dng = WhiteBalanceFixture(false, null, [0.5, 1, 0.6], null);
+        Assert.Throws<ArgumentException>(() => CopyWithGains(dng, DngVector.Of(bad, 1, 1)));
+    }
+
+    [Fact]
+    public void Copy_rejects_gains_whose_count_is_not_the_plane_count()
+    {
+        var dng = WhiteBalanceFixture(false, null, [0.5, 1, 0.6], null);
+        Assert.Throws<ArgumentException>(() => CopyWithGains(dng, DngVector.Of(1.1, 1)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Copy_with_gains_renders_as_the_gained_negative(bool withAnalogBalance)
+    {
+        var dng = WhiteBalanceFixture(false, withAnalogBalance ? [0.9, 1, 1.1] : null, [0.5, 1, 0.6], null);
+        var edits = new ProfileEdits(RedGain: 1.25, BlueGain: 0.8);
+
+        byte[] gained;
+        using (var stream = DngMemoryStream.Wrap(dng))
+        {
+            var container = DngContainer.Parse(stream);
+            var prepared = DngRenderer.Prepare(stream, container, Registry());
+            gained = DngRenderer.RenderRgb8(edits.ApplyGains(prepared), new RenderSettings());
+        }
+        var viaCopy = Render(CopyWithGains(dng, edits.CameraGains(3)), new RenderSettings());
+
+        Assert.Equal(gained.Length, viaCopy.Length);
+        int worst = 0;
+        for (int i = 0; i < gained.Length; i++) worst = System.Math.Max(worst, System.Math.Abs(gained[i] - viaCopy[i]));
+        Assert.True(worst <= 1, $"largest code difference {worst}");
+        Assert.NotEqual(Render(dng, new RenderSettings()), viaCopy); // the gains do change the render
+    }
+
+    [Fact]
+    public void Camera_gains_put_red_and_blue_on_planes_0_and_2()
+    {
+        var g = new ProfileEdits(RedGain: 1.2, BlueGain: 0.9).CameraGains(3);
+        Assert.Equal(3, g.Count);
+        Assert.Equal(1.2, g[0]);
+        Assert.Equal(1.0, g[1]);
+        Assert.Equal(0.9, g[2]);
     }
 
     private static byte[] Render(byte[] dng, RenderSettings settings)

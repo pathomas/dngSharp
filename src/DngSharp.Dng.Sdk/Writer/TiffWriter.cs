@@ -157,6 +157,33 @@ public static class TagBuilder
         return new TiffEntryToWrite { Tag = tag, Type = TiffDataType.SRational, Count = (uint)values.Length, Payload = bytes };
     }
 
+    /// <summary>
+    /// RATIONAL (unsigned) array with a fixed denominator. Values are rounded to the nearest
+    /// <paramref name="denominator"/>th; each must be zero or positive and the numerator must fit in 32 bits.
+    /// </summary>
+    public static TiffEntryToWrite URationalArray(DngTagCode tag, ReadOnlySpan<double> values, bool bigEndian, uint denominator = 1000000)
+    {
+        var bytes = new byte[values.Length * 8];
+        for (int i = 0; i < values.Length; i++)
+        {
+            double scaled = System.Math.Round(values[i] * denominator);
+            if (!(scaled >= 0) || scaled > uint.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(values), "Value does not fit a RATIONAL at this denominator.");
+            var slot = bytes.AsSpan(i * 8, 8);
+            if (bigEndian)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(slot, (uint)scaled);
+                BinaryPrimitives.WriteUInt32BigEndian(slot[4..], denominator);
+            }
+            else
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(slot, (uint)scaled);
+                BinaryPrimitives.WriteUInt32LittleEndian(slot[4..], denominator);
+            }
+        }
+        return new TiffEntryToWrite { Tag = tag, Type = TiffDataType.Rational, Count = (uint)values.Length, Payload = bytes };
+    }
+
     /// <summary>FLOAT (single precision) array.</summary>
     public static TiffEntryToWrite FloatArray(DngTagCode tag, ReadOnlySpan<float> values, bool bigEndian)
     {

@@ -2,6 +2,7 @@ using DngSharp.Dng.Sdk.Container;
 using DngSharp.Dng.Sdk.Errors;
 using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.IO;
+using DngSharp.Dng.Sdk.Math;
 using DngSharp.Dng.Sdk.Tiff;
 
 namespace DngSharp.Dng.Sdk.Writer;
@@ -41,31 +42,127 @@ public static class DngCopier
     /// Writes a copy of the DNG to <paramref name="dest"/>. When
     /// <paramref name="replaceProfile"/> is set, the profile tags of IFD 0 are replaced
     /// by that profile's tags (see <see cref="CameraProfileWriter"/>).
+    /// <para>When <paramref name="cameraGains"/> is set (one value per colour plane), the copy renders as the
+    /// raw values multiplied by those gains: AnalogBalance and AsShotNeutral are divided by them, plane by
+    /// plane, and the pixel data is unchanged. The colour model is XYZtoCamera = AnalogBalance ×
+    /// CameraCalibration × ColorMatrix (native <c>dng_color_spec</c> constructor), so dividing both tags by
+    /// the gain leaves the white point and the reference neutral unchanged and multiplies CameraToPCS by the
+    /// gain. AsShotWhiteXY is device-independent and is kept. Null or all-ones gains copy the tags as they are.
+    /// Raw values that a gain above 1 would have pushed past the white level are not clipped the same way.</para>
     /// </summary>
-    public static void Copy(DngStream source, DngContainer container, DngStream dest, DngCameraProfile? replaceProfile = null)
+    /// <exception cref="ArgumentException">A gain is not finite and positive, or the count is not the plane count.</exception>
+    public static void Copy(DngStream source, DngContainer container, DngStream dest, DngCameraProfile? replaceProfile = null,
+        DngVector? cameraGains = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(container);
         ArgumentNullException.ThrowIfNull(dest);
 
         bool bigEndian = container.Header.BigEndian;
+        var gains = cameraGains is not null && !IsUnit(cameraGains) ? cameraGains : null;
+        if (gains is not null)
+            ValidateGains(gains, PlaneCount(source, container.TopLevelIfds[0], bigEndian));
         dest.SetBigEndian(bigEndian);
 
         var ifds = new List<TiffIfdToWrite>(container.TopLevelIfds.Count);
         for (int i = 0; i < container.TopLevelIfds.Count; i++)
         {
             var replace = i == 0 ? replaceProfile : null;
-            ifds.Add(BuildIfd(source, dest, container.TopLevelIfds[i], bigEndian, container.Header.BigTiff, replace));
+            var ifd = BuildIfd(source, dest, container.TopLevelIfds[i], bigEndian, container.Header.BigTiff, replace,
+                i == 0 ? gains : null);
+            ifds.Add(ifd);
         }
 
         new TiffWriter(bigEndian).Write(dest, ifds);
+    }
+
+    private static bool IsUnit(DngVector g)
+    {
+        for (int i = 0; i < g.Count; i++)
+            if (g[i] != 1.0) return false;
+        return true;
+    }
+
+    private static void ValidateGains(DngVector g, int planes)
+    {
+        if (g.Count != planes)
+            throw new ArgumentException($"Camera gains have {g.Count} values; the image has {planes} colour planes.", nameof(g));
+        for (int i = 0; i < g.Count; i++)
+            if (!double.IsFinite(g[i]) || g[i] <= 0)
+                throw new ArgumentException($"Camera gain {i} is {g[i]}; gains must be finite and positive.", nameof(g));
+    }
+
+    /// <summary>Colour planes of the main image: SamplesPerPixel of the raw IFD (IFD 0 or its first raw SubIFD), else 3.</summary>
+    private static int PlaneCount(DngStream source, TiffIfd ifd0, bool bigEndian)
+    {
+        static int? Samples(DngStream s, TiffIfd ifd, bool be) =>
+            ifd.Find(DngTagCode.SamplesPerPixel) is { } e ? (int)e.GetScalarUInt(be) : null;
+
+        // The raw image is the IFD whose NewSubFileType is 0: IFD 0 itself, or a SubIFD when IFD 0 is a preview.
+        bool ifd0IsRaw = ifd0.Find(DngTagCode.NewSubFileType) is not { } t || t.GetScalarUInt(bigEndian) == 0;
+        if (ifd0IsRaw) return Samples(source, ifd0, bigEndian) ?? 3;
+        foreach (var sub in ifd0.SubIfds)
+            if (sub.Find(DngTagCode.NewSubFileType) is not { } st || st.GetScalarUInt(bigEndian) == 0)
+            {
+                int n = Samples(source, sub, bigEndian) ?? 3;
+                // A CFA image has one sample per pixel; its colour planes are the CFA's colours.
+                return n == 1 ? CfaPlanes(source, sub, bigEndian) : n;
+            }
+        return 3;
+    }
+
+    private static int CfaPlanes(DngStream source, TiffIfd raw, bool bigEndian)
+    {
+        if (raw.Find(DngTagCode.CFAPlaneColor) is { } e)
+            return (int)e.Count;
+        return 3;
+    }
+
+    /// <summary>The source tag's RATIONAL values, or null when the tag is absent.</summary>
+    private static double[]? ReadRationals(DngStream source, TiffIfd ifd, DngTagCode tag, bool bigEndian)
+    {
+        if (ifd.Find(tag) is not { } e) return null;
+        var bytes = CameraProfileReader.ReadTagBytes(source, e).Span;
+        int n = checked((int)e.Count);
+        var values = new double[n];
+        for (int i = 0; i < n; i++)
+        {
+            var s = bytes.Slice(i * 8, 8);
+            uint num = bigEndian ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(s) : System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s);
+            uint den = bigEndian ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(s[4..]) : System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s[4..]);
+            values[i] = den == 0 ? 0 : (double)num / den;
+        }
+        return values;
+    }
+
+    /// <summary>AnalogBalance and AsShotNeutral divided by the gains (AnalogBalance defaults to all ones).</summary>
+    private static IEnumerable<TiffEntryToWrite> GainEntries(DngStream source, TiffIfd ifd0, DngVector gains, bool bigEndian)
+    {
+        var ab = ReadRationals(source, ifd0, DngTagCode.AnalogBalance, bigEndian);
+        if (ab is null || ab.Length != gains.Count) ab = Enumerable.Repeat(1.0, gains.Count).ToArray();
+        yield return TagBuilder.URationalArray(DngTagCode.AnalogBalance, Divide(ab, gains), bigEndian);
+
+        if (ReadRationals(source, ifd0, DngTagCode.AsShotNeutral, bigEndian) is { } neutral)
+        {
+            if (neutral.Length != gains.Count)
+                throw new DngException(DngError.BadFormat, $"AsShotNeutral has {neutral.Length} values; the image has {gains.Count} colour planes.");
+            yield return TagBuilder.URationalArray(DngTagCode.AsShotNeutral, Divide(neutral, gains), bigEndian);
+        }
+    }
+
+    private static double[] Divide(double[] values, DngVector gains)
+    {
+        var r = new double[values.Length];
+        for (int i = 0; i < r.Length; i++) r[i] = values[i] / gains[i];
+        return r;
     }
 
     /// <summary>True for a DNGVersion (major, minor, patch, build) below 1.6.</summary>
     private static bool IsBelow16(ReadOnlySpan<byte> v) =>
         v.Length >= 2 && (v[0] < 1 || (v[0] == 1 && v[1] < 6));
 
-    private static TiffIfdToWrite BuildIfd(DngStream source, DngStream dest, TiffIfd src, bool bigEndian, bool bigTiff, DngCameraProfile? replaceProfile)
+    private static TiffIfdToWrite BuildIfd(DngStream source, DngStream dest, TiffIfd src, bool bigEndian, bool bigTiff, DngCameraProfile? replaceProfile,
+        DngVector? cameraGains = null)
     {
         var dst = new TiffIfdToWrite();
         var countsEntries = new Dictionary<DngTagCode, TiffIfdEntry>();
@@ -79,6 +176,9 @@ public static class DngCopier
         foreach (var e in src.Entries)
         {
             if (replaceProfile is not null && ProfileTags.Contains(e.Tag))
+                continue;
+
+            if (cameraGains is not null && e.Tag is DngTagCode.AnalogBalance or DngTagCode.AsShotNeutral)
                 continue;
 
             if (e.Tag is DngTagCode.StripOffsets or DngTagCode.TileOffsets)
@@ -135,6 +235,9 @@ public static class DngCopier
 
         if (replaceProfile is not null)
             dst.Entries.AddRange(CameraProfileWriter.BuildEntries(replaceProfile, bigEndian));
+
+        if (cameraGains is not null)
+            dst.Entries.AddRange(GainEntries(source, src, cameraGains, bigEndian));
 
         return dst;
     }

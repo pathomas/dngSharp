@@ -57,4 +57,18 @@ public sealed record ProfileEdits(double ExposureOffset = 0.0, double RedGain = 
         }
         return n.WithStage3(copy);
     }
+
+    /// <summary>
+    /// The gains as one value per camera plane (red on plane 0, blue on plane 2, every other plane 1), for
+    /// writing them into a DNG with <see cref="Writer.DngCopier.Copy"/>.
+    /// </summary>
+    public Math.DngVector CameraGains(int planes)
+    {
+        if (planes < 3) throw new ArgumentOutOfRangeException(nameof(planes), "White-balance gains need at least three planes.");
+        var g = new Math.DngVector(planes);
+        for (int i = 0; i < planes; i++) g[i] = 1.0;
+        g[0] = RedGain;
+        g[2] = BlueGain;
+        return g;
+    }
 }
