@@ -190,7 +190,25 @@ public static class DngCopier
                 continue;
             }
 
-            if (e.Tag is DngTagCode.ExifIFD or DngTagCode.GPSInfo or (DngTagCode)0xA005 or DngTagCode.ExtraCameraProfiles)
+            if (e.Tag == DngTagCode.ExtraCameraProfiles)
+            {
+                // Each extra profile is a self-contained block whose inner offsets are relative to its own
+                // start (native dng_camera_profile_info::ParseExtended), so it is copied verbatim and only
+                // the pointer is relocated. A block native would not parse is left out, as native ignores it.
+                var starts = new List<long>();
+                var lengths = new List<long>();
+                foreach (var start in ReadUIntArray(source, e, bigEndian))
+                {
+                    if (ExtendedProfileLength(source, start) is not { } length) continue;
+                    starts.Add(start);
+                    lengths.Add(length);
+                }
+                if (starts.Count == 0) continue;
+                dst.Entries.Add(RelocateBlocks(source, dest, dst, e.Tag, starts.ToArray(), lengths.ToArray(), bigEndian));
+                continue;
+            }
+
+            if (e.Tag is DngTagCode.ExifIFD or DngTagCode.GPSInfo or (DngTagCode)0xA005)
             {
                 // Pointer to another IFD: re-serialise the nested IFDs so the offset is right in the copy.
                 var pointed = ReadNestedIfds(source, e, bigEndian, bigTiff)
@@ -282,13 +300,66 @@ public static class DngCopier
         var lengths = ReadUIntArray(source, countsEntry, bigEndian);
         if (offsets.Length != lengths.Length)
             throw new DngException(DngError.BadFormat, $"{offsetsEntry.Tag} and its byte counts differ in length.");
+        return RelocateBlocks(source, dest, dst, offsetsEntry.Tag, offsets, lengths, bigEndian);
+    }
 
+    /// <summary>
+    /// The length of an extended camera profile block at <paramref name="start"/>, or null when native would not
+    /// parse it. Layout from native <c>dng_camera_profile_info::ParseExtended</c> (dng_shared.cpp): a TIFF-like
+    /// header (byte order, magic 0x4352 'CR', IFD offset of at least 8), one IFD, and out-of-line values, all at
+    /// offsets relative to <paramref name="start"/>. The block ends after the furthest of the header, the IFD's
+    /// entry table and next-IFD pointer, and every out-of-line value.
+    /// </summary>
+    private static long? ExtendedProfileLength(DngStream source, long start)
+    {
+        if (start <= 0 || start + 8 > source.Length) return null;
+        var head = ReadRange(source, start, 8).Span;
+        bool be;
+        if (head[0] == (byte)'M' && head[1] == (byte)'M') be = true;
+        else if (head[0] == (byte)'I' && head[1] == (byte)'I') be = false;
+        else return null;
+
+        if (U16(head[2..], be) != 0x4352) return null;
+        uint ifdRelative = U32(head[4..], be);
+        if (ifdRelative < 8) return null;
+        long ifd = start + ifdRelative;
+        if (ifd + 2 > source.Length) return null;
+
+        int entries = U16(ReadRange(source, ifd, 2).Span, be);
+        if (entries < 1) return null;
+        long tableEnd = ifd + 2 + 12L * entries;
+        if (tableEnd > source.Length) return null;
+
+        long end = System.Math.Min(tableEnd + 4, source.Length);
+        var table = ReadRange(source, ifd + 2, 12L * entries).Span;
+        for (int i = 0; i < entries; i++)
+        {
+            var entry = table.Slice(i * 12, 12);
+            ulong size = (ulong)((TiffDataType)U16(entry[2..], be)).Size() * U32(entry[4..], be);
+            if (size <= 4) continue;
+            long valueEnd = start + U32(entry[8..], be) + (long)size;
+            if (valueEnd > source.Length) return null;
+            end = System.Math.Max(end, valueEnd);
+        }
+        return end - start;
+    }
+
+    private static ushort U16(ReadOnlySpan<byte> s, bool bigEndian) =>
+        bigEndian ? System.Buffers.Binary.BinaryPrimitives.ReadUInt16BigEndian(s) : System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(s);
+
+    private static uint U32(ReadOnlySpan<byte> s, bool bigEndian) =>
+        bigEndian ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(s) : System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s);
+
+    /// <summary>Copies each block and points a new LONG entry for <paramref name="tag"/> at the copies.</summary>
+    private static TiffEntryToWrite RelocateBlocks(
+        DngStream source, DngStream dest, TiffIfdToWrite dst, DngTagCode tag, long[] offsets, long[] lengths, bool bigEndian)
+    {
         int n = offsets.Length;
         var layout = new OffsetLayout();
 
         var entry = new TiffEntryToWrite
         {
-            Tag = offsetsEntry.Tag,
+            Tag = tag,
             Type = TiffDataType.Long,
             Count = (uint)n,
             Payload = new byte[n * 4],

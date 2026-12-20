@@ -158,6 +158,103 @@ public class DngCopierTests
         return ifd.Entries.Select(e => (ushort)e.Tag).ToList();
     }
 
+    // ── ExtraCameraProfiles: self-contained blocks (native dng_camera_profile_info::ParseExtended) ──
+
+    private const uint ExtraProfilePlaceholder = 0xDEADBEEF;
+
+    /// <summary>
+    /// An extended camera profile block as native reads it: "II", magic 0x4352, the IFD offset (8) relative to
+    /// the block, one ProfileName entry whose value is out of line at an offset relative to the block.
+    /// </summary>
+    private static byte[] ExtraProfileBlock(string name)
+    {
+        var text = System.Text.Encoding.ASCII.GetBytes(name + "\0");
+        const int valueAt = 8 + 2 + 12 + 4;
+        var b = new byte[valueAt + text.Length];
+        b[0] = (byte)'I'; b[1] = (byte)'I';
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(2), 0x4352);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(4), 8);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(8), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(10), (ushort)DngTagCode.ProfileName);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(b.AsSpan(12), 2); // ASCII
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(14), (uint)text.Length);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(b.AsSpan(18), valueAt);
+        text.CopyTo(b, valueAt);
+        return b;
+    }
+
+    /// <summary>A small DNG whose IFD 0 has one ExtraCameraProfiles pointer to a block appended at the end.</summary>
+    private static byte[] DngWithExtraProfile(string name)
+    {
+        var pixels = SyntheticPixelPatterns.GradientLeftToRight(16, 16, 65535);
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, 16, 16, 3, configureIfd: (ifd, be) =>
+            ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.ExtraCameraProfiles, ExtraProfilePlaceholder, be)));
+        int slot = IndexOfUInt32(dng, ExtraProfilePlaceholder);
+        Assert.True(slot > 0, "placeholder not found");
+        Assert.Equal(-1, IndexOfUInt32(dng, ExtraProfilePlaceholder, slot + 1));
+        int blockAt = (dng.Length + 1) & ~1;
+        var block = ExtraProfileBlock(name);
+        var result = new byte[blockAt + block.Length];
+        dng.CopyTo(result, 0);
+        block.CopyTo(result, blockAt);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(slot), (uint)blockAt);
+        return result;
+    }
+
+    private static int IndexOfUInt32(byte[] bytes, uint value, int from = 0)
+    {
+        for (int i = from; i + 4 <= bytes.Length; i++)
+            if (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(i)) == value) return i;
+        return -1;
+    }
+
+    /// <summary>Reads ProfileName of each extra profile the way native does: from each block's own header.</summary>
+    private static List<string> ExtraProfileNames(byte[] file)
+    {
+        using var stream = DngMemoryStream.Wrap(file);
+        var container = DngContainer.Parse(stream);
+        var entry = container.TopLevelIfds[0].Find(DngTagCode.ExtraCameraProfiles);
+        var names = new List<string>();
+        if (entry is null) return names;
+        Assert.Equal(1u, entry.Count);
+        long start = entry.GetScalarUInt(container.Header.BigEndian);
+        var s = file.AsSpan();
+        Assert.Equal((byte)'I', s[(int)start]);
+        Assert.Equal(0x4352, System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(s[(int)(start + 2)..]));
+        long ifd = start + System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s[(int)(start + 4)..]);
+        int count = System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(s[(int)ifd..]);
+        for (int i = 0; i < count; i++)
+        {
+            int at = (int)ifd + 2 + i * 12;
+            if (System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(s[at..]) != (ushort)DngTagCode.ProfileName) continue;
+            int len = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s[(at + 4)..]);
+            long value = start + System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s[(at + 8)..]);
+            names.Add(System.Text.Encoding.ASCII.GetString(s.Slice((int)value, len - 1)));
+        }
+        return names;
+    }
+
+    [Fact]
+    public void Copy_keeps_an_extra_camera_profile_block_readable()
+    {
+        var dng = DngWithExtraProfile("Extra Profile A");
+        Assert.Equal(["Extra Profile A"], ExtraProfileNames(dng));
+
+        var copy = Copy(dng);
+        Assert.Equal(["Extra Profile A"], ExtraProfileNames(copy));
+        Assert.Equal(Stage1Bytes(dng), Stage1Bytes(copy));
+    }
+
+    [Fact]
+    public void Copy_of_sample_04_with_extra_camera_profiles_keeps_stage1()
+    {
+        var sample = Path.Combine(SamplesDir, "04_PGTM2_per_profile.dng");
+        if (!File.Exists(sample)) return;
+
+        var dng = File.ReadAllBytes(sample);
+        Assert.Equal(Stage1Bytes(dng), Stage1Bytes(Copy(dng)));
+    }
+
     // ── camera gains (white balance written as AnalogBalance and AsShotNeutral) ──
 
     private static byte[] CopyWithGains(byte[] dng, DngVector? gains)
