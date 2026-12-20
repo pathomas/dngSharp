@@ -138,9 +138,8 @@ public static class CameraColorMatrix
         // Native HueSatMapForWhite_Triple: with the triple-illuminant model (illuminants 2 and 3 known, each with a
         // ColorMatrix) all three tables are weighted by the white's position (CalculateTripleIlluminantWeights).
         // Native requires the third table then; without it, or without the white, the dual rule below applies.
-        if (profile.Illuminants.Count >= 3
-            && profile.Illuminants[1] is { Kelvin: > 0, ColorMatrix: not null }
-            && profile.Illuminants[2] is { Kelvin: > 0, ColorMatrix: not null, HueSatMap: { } table3 }
+        if (profile.UsesTripleIlluminantModel
+            && profile.Illuminants[2].HueSatMap is { } table3
             && white is { } w)
         {
             var (w1, w2, _) = CameraWhitePoint.TripleIlluminantWeights(w, profile.Illuminants[0], profile.Illuminants[1], profile.Illuminants[2]);

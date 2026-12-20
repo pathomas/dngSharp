@@ -176,11 +176,10 @@ public static class CameraProfileReader
                 illum2.HueSatMap = ReadHueSatMap(stream, hsm2Entry, bigEndian, d2, profile.HueSatMapEncoding);
             profile.Illuminants.Add(illum2);
 
-            // Native IlluminantModel is 3 when illuminants 2 and 3 are both known (not lsUnknown) and each has a
-            // ColorMatrix (dng_camera_profile.cpp); only then is illuminant 3 used.
-            bool second = illum2.ColorMatrix is not null && ifd.Find(DngTagCode.CalibrationIlluminant2) is { } c2 && c2.GetScalarUInt(bigEndian) != 0;
-            bool third = ifd.Find(DngTagCode.CalibrationIlluminant3) is { } c3 && c3.GetScalarUInt(bigEndian) != 0;
-            if (second && third && ReadCalibration(stream, ifd, bigEndian, 3) is { ColorMatrix: not null } illum3)
+            // Illuminant 3 is kept whenever illuminant 2 has a ColorMatrix and ColorMatrix3 is present: native's colour
+            // spec uses the triple matrices on ColorMatrix3 alone (an unknown light 3 sits at D50), while the hue/sat
+            // maps use all three only under IlluminantModel 3 (DngCameraProfile.UsesTripleIlluminantModel).
+            if (illum2.ColorMatrix is not null && ReadCalibration(stream, ifd, bigEndian, 3) is { ColorMatrix: not null } illum3)
             {
                 if (hsmDims is { } d3 && ifd.Find(DngTagCode.ProfileHueSatMapData3) is { } hsm3Entry)
                     illum3.HueSatMap = ReadHueSatMap(stream, hsm3Entry, bigEndian, d3, profile.HueSatMapEncoding);
@@ -233,6 +232,7 @@ public static class CameraProfileReader
 
         return new CalibrationIlluminant
         {
+            LightSource = lightCode,
             Kelvin = resolvedKelvin,
             WhitePoint = whitePoint,
             ColorMatrix = colorMatrix,

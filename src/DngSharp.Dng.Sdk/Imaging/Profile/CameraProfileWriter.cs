@@ -30,8 +30,10 @@ public static class CameraProfileWriter
         if (!string.IsNullOrEmpty(profile.CalibrationSignatureText))
             list.Add(TagBuilder.Ascii(DngTagCode.ProfileCalibrationSignature, profile.CalibrationSignatureText));
 
-        // Up to three calibration illuminants (DNG 1.6 adds the third).
-        for (int i = 0; i < profile.Illuminants.Count && i < 3; i++)
+        // Up to three calibration illuminants. The third (DNG 1.6) only under the triple-illuminant model, as native
+        // writes it (dng_image_writer.cpp).
+        int illuminantCount = System.Math.Min(profile.Illuminants.Count, profile.UsesTripleIlluminantModel ? 3 : 2);
+        for (int i = 0; i < illuminantCount; i++)
         {
             var ill = profile.Illuminants[i];
             var (lightTag, cmTag, fmTag, ccTag) = i switch
@@ -40,7 +42,7 @@ public static class CameraProfileWriter
                 1 => (DngTagCode.CalibrationIlluminant2, DngTagCode.ColorMatrix2, DngTagCode.ForwardMatrix2, DngTagCode.CameraCalibration2),
                 _ => (DngTagCode.CalibrationIlluminant3, DngTagCode.ColorMatrix3, DngTagCode.ForwardMatrix3, DngTagCode.CameraCalibration3),
             };
-            list.Add(TagBuilder.UInt16(lightTag, ExifLightSourceFromKelvin(ill.Kelvin), bigEndian));
+            list.Add(TagBuilder.UInt16(lightTag, ExifLightSource(ill), bigEndian));
             if (ill.ColorMatrix is { } cm)
                 list.Add(Matrix(cmTag, cm, bigEndian));
             if (ill.ForwardMatrix is { } fm)
@@ -58,7 +60,7 @@ public static class CameraProfileWriter
             if (profile.Illuminants.Count > 1 && profile.Illuminants[1].HueSatMap is { } hsm2
                 && SameDims(hsm, hsm2))
                 list.Add(TableData(DngTagCode.ProfileHueSatMapData2, hsm2, bigEndian));
-            if (profile.Illuminants.Count > 2 && profile.Illuminants[2].HueSatMap is { } hsm3
+            if (illuminantCount > 2 && profile.Illuminants[2].HueSatMap is { } hsm3
                 && SameDims(hsm, hsm3))
                 list.Add(TableData(DngTagCode.ProfileHueSatMapData3, hsm3, bigEndian));
         }
@@ -140,26 +142,38 @@ public static class CameraProfileWriter
         a.HueDivisions == b.HueDivisions && a.SatDivisions == b.SatDivisions && a.ValDivisions == b.ValDivisions;
 
     /// <summary>
-    /// Nearest EXIF light-source code for a CCT. The reader maps the code back to a
-    /// standard CCT, so a non-standard kelvin is approximated.
+    /// The EXIF light-source code to write. The code as read is kept when native reads it back to the same temperature
+    /// and white point. Otherwise a code whose temperature and white point both match is used (so D55 and standard
+    /// light B, both 5500 K, stay distinct), and failing that the nearest temperature, standard illuminants first. 0
+    /// (unknown) only for a temperature not above 0.
     /// </summary>
-    /// <summary>
-    /// The EXIF light source whose native temperature (<see cref="Color.NativeIlluminants"/>, as native reads the code
-    /// back) is nearest <paramref name="kelvin"/>; 0 (unknown) only for a temperature not above 0. Standard illuminants
-    /// come first, so a tie picks A, D65, D50, D55 or D75 before a fluorescent or weather code.
-    /// </summary>
-    private static ushort ExifLightSourceFromKelvin(double kelvin)
+    private static ushort ExifLightSource(CalibrationIlluminant ill)
     {
-        if (kelvin <= 0) return 0;
+        if (ill.LightSource is { } read && read <= ushort.MaxValue
+            && Matches((ushort)read, ill)) return (ushort)read;
+        if (ill.Kelvin <= 0) return 0;
+        // Standard illuminants first, so 5500 K at D55 is D55 (20), not Daylight (1), which reads back the same.
         ushort[] codes = [17, 21, 23, 20, 22, 24, 2, 12, 13, 15, 16];
+        foreach (var code in codes)
+            if (Matches(code, ill)) return code;
+        for (ushort code = 1; code <= 24; code++)
+            if (Matches(code, ill)) return code;
         ushort best = codes[0];
         double bestDistance = double.MaxValue;
         foreach (var code in codes)
         {
             Color.NativeIlluminants.TryGet(code, out double k, out _);
-            double d = System.Math.Abs(k - kelvin);
+            double d = System.Math.Abs(k - ill.Kelvin);
             if (d < bestDistance) (best, bestDistance) = (code, d);
         }
         return best;
+    }
+
+    /// <summary>A known code (not lsOther) that native reads back to this illuminant's temperature and white point.</summary>
+    private static bool Matches(ushort code, CalibrationIlluminant ill)
+    {
+        if (code == 0 || !Color.NativeIlluminants.TryGet(code, out double k, out var xy)) return false;
+        return System.Math.Abs(k - ill.Kelvin) < 0.5
+            && System.Math.Abs(xy.X - ill.WhitePoint.X) < 1e-4 && System.Math.Abs(xy.Y - ill.WhitePoint.Y) < 1e-4;
     }
 }

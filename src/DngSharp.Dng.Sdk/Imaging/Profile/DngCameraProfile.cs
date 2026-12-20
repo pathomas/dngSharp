@@ -45,6 +45,15 @@ public sealed class DngCameraProfile
     /// </summary>
     public List<CalibrationIlluminant> Illuminants { get; } = [];
 
+    /// <summary>
+    /// Native <c>IlluminantModel () == 3</c>: illuminants 2 and 3 known (not lsUnknown) and each with a ColorMatrix.
+    /// Decides the hue/sat blend and whether the third illuminant is written (a DNG 1.6 feature).
+    /// </summary>
+    public bool UsesTripleIlluminantModel =>
+        Illuminants.Count >= 3
+        && Illuminants[1] is { IsKnown: true, ColorMatrix: not null }
+        && Illuminants[2] is { IsKnown: true, ColorMatrix: not null };
+
     public DngVector? AsShotNeutralOverride { get; set; }
 
     /// <summary>HDR vs SDR (DNG 1.7+).</summary>
@@ -152,6 +161,15 @@ public sealed class CalibrationIlluminant
 
     /// <summary>The illuminant's xy chromaticity (derived from <see cref="Kelvin"/> when not explicit).</summary>
     public XyCoord WhitePoint { get; set; }
+
+    /// <summary>
+    /// The EXIF light-source code as read (CalibrationIlluminantN; 0 when the tag is absent), or null for an illuminant
+    /// built in memory. The writer keeps it when it still describes <see cref="Kelvin"/> and <see cref="WhitePoint"/>.
+    /// </summary>
+    public uint? LightSource { get; set; }
+
+    /// <summary>Not lsUnknown: the code is not 0, or, without a code, the temperature is above 0.</summary>
+    public bool IsKnown => LightSource is { } code ? code != 0 : Kelvin > 0;
 
     /// <summary>3×n camera→XYZ matrix.</summary>
     public DngMatrix? ColorMatrix { get; set; }

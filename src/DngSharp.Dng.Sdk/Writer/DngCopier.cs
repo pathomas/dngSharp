@@ -183,14 +183,8 @@ public static class DngCopier
         return r;
     }
 
-    /// <summary>
-    /// Native <c>IlluminantModel () == 3</c> (Uses_1_6_Features): illuminants 2 and 3 known (Kelvin above 0) and each
-    /// with a ColorMatrix. The profile writer writes all three.
-    /// </summary>
-    private static bool UsesTripleIlluminantModel(DngCameraProfile profile) =>
-        profile.Illuminants.Count >= 3
-        && profile.Illuminants[1] is { Kelvin: > 0, ColorMatrix: not null }
-        && profile.Illuminants[2] is { Kelvin: > 0, ColorMatrix: not null };
+    /// <summary>Native <c>IlluminantModel () == 3</c> (Uses_1_6_Features); only then does the writer write the third.</summary>
+    private static bool UsesTripleIlluminantModel(DngCameraProfile profile) => profile.UsesTripleIlluminantModel;
 
     /// <summary>The profile writer emits a gain map for this profile (ProfileGainTableMap2; not a legacy one).</summary>
     private static bool WritesGainMap(DngCameraProfile profile) =>

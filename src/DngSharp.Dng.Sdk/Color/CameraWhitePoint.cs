@@ -49,11 +49,12 @@ public static class CameraWhitePoint
         if (all.Count == 0)
             throw new ArgumentException("CameraWhitePoint: profile has no ColorMatrix.", nameof(profile));
 
-        // Native's single-illuminant model (dng_color_spec constructor): one illuminant, or two whose
-        // temperature is unknown (<= 0) or equal. Only the first matrix is used.
-        bool dualValid = all.Count == 2 && all[0].Kelvin > 0.0 && all[1].Kelvin > 0.0 && all[0].Kelvin != all[1].Kelvin;
+        // Native's single-illuminant model (dng_color_spec constructor): one illuminant, or a first two whose
+        // temperature is unknown (<= 0) or equal, even with a third matrix. Only the first matrix is used. Otherwise
+        // a third matrix gives the triple model, whatever its light source.
+        bool firstTwoValid = all.Count >= 2 && all[0].Kelvin > 0.0 && all[1].Kelvin > 0.0 && all[0].Kelvin != all[1].Kelvin;
         List<CalibrationIlluminant> used;
-        if (all.Count == 1 || (all.Count == 2 && !dualValid))
+        if (!firstTwoValid)
             used = [all[0]];
         else
             used = all.OrderBy(i => i.Kelvin).ToList();
