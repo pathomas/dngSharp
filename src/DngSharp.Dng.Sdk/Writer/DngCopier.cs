@@ -146,7 +146,7 @@ public static class DngCopier
         return r;
     }
 
-    /// <summary>True for a DNGVersion (major, minor, patch, build) below 1.6.</summary>
+    /// <summary>True when a DNGVersion (major, minor, patch, build; missing bytes count as 0) is below <paramref name="required"/>.</summary>
     private static bool IsBelow(ReadOnlySpan<byte> version, byte[] required)
     {
         for (int i = 0; i < 4; i++)
@@ -158,19 +158,20 @@ public static class DngCopier
     }
 
     /// <summary>
-    /// The DNGVersion a profile needs, as native's DNG writer raises it (dng_image_writer.cpp
-    /// WriteDNGWithMetadata): 1.7 when the profile uses 1.7 features (<c>dng_camera_profile::Uses_1_7_Features</c>:
-    /// a gain table map, RGB tables, or an HDR dynamic range), else 1.6 when it uses 1.6 features
-    /// (<c>Uses_1_6_Features</c>: a triple-illuminant model), else null. Custom illuminant data
-    /// (<c>Requires_1_6_Reader</c>) is not represented in the managed profile.
+    /// The DNGVersion the written profile needs, as native's DNG writer raises it (dng_image_writer.cpp
+    /// WriteDNGWithMetadata): 1.7 when the profile written uses 1.7 features
+    /// (<c>dng_camera_profile::Uses_1_7_Features</c>: a gain table map, RGB tables, or an HDR dynamic range),
+    /// else null. Only what <see cref="CameraProfileWriter"/> writes counts: a legacy (Raw IFD) gain map is not
+    /// written, and neither is a third illuminant, so native's 1.6 rule for a triple-illuminant model
+    /// (<c>Uses_1_6_Features</c>) cannot apply yet (TODO triple-illuminant-profiles). Custom illuminant data
+    /// (<c>Requires_1_6_Reader</c>) is not represented in the managed profile and is not written.
     /// </summary>
     internal static byte[]? RequiredVersion(DngCameraProfile profile)
     {
-        if (profile.GainMap is not null || profile.RgbTables is not null
+        bool writesGainMap = profile.GainMap is not null && profile.GainTableSource != GainTableSource.RawIfdLegacy;
+        if (writesGainMap || profile.RgbTables is not null
             || profile.DynamicRange == ProfileDynamicRange.HighDynamicRange)
             return [1, 7, 0, 0];
-        if (profile.Illuminants.Count(i => i.ColorMatrix is not null) >= 3)
-            return [1, 6, 0, 0];
         return null;
     }
 
@@ -260,9 +261,19 @@ public static class DngCopier
             // opcodes are encoded, which a copy keeps.
             if (replaceProfile is not null && e.Tag == DngTagCode.DNGVersion
                 && RequiredVersion(replaceProfile) is { } required
-                && IsBelow(CameraProfileReader.ReadTagBytes(source, e).Span, required))
+                && CameraProfileReader.ReadTagBytes(source, e).ToArray() is var sourceVersion
+                && IsBelow(sourceVersion, required))
             {
                 dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, required));
+                // Native reads a missing DNGBackwardVersion as DNGVersion & 0xFFFF0000 (dng_shared.cpp), so raising
+                // DNGVersion would raise it too. Write the source's effective backward version explicitly.
+                if (src.Find(DngTagCode.DNGBackwardVersion) is null)
+                {
+                    byte major = sourceVersion.Length > 0 ? sourceVersion[0] : (byte)1;
+                    byte minor = sourceVersion.Length > 1 ? sourceVersion[1] : (byte)0;
+                    if (major < 1) (major, minor) = (1, 0);
+                    dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, [major, minor, 0, 0]));
+                }
                 continue;
             }
 
