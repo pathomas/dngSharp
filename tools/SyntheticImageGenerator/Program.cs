@@ -24,6 +24,7 @@ bool goldenOpcodes = false;
 bool goldenOutOfGamut = false;
 bool goldenRgbTables = false;
 bool goldenCopierGains = false;
+bool goldenOrientation = false;
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -46,6 +47,9 @@ for (int i = 0; i < args.Length; i++)
             break;
         case "--golden-copier-gains":
             goldenCopierGains = true;
+            break;
+        case "--golden-orientation":
+            goldenOrientation = true;
             break;
         case "--size":
             while (i + 1 < args.Length && int.TryParse(args[i + 1], out int size))
@@ -73,6 +77,12 @@ if (goldenOpcodes)
 if (goldenOutOfGamut)
 {
     WriteGoldenOutOfGamutFixture();
+    return 0;
+}
+
+if (goldenOrientation)
+{
+    WriteGoldenOrientationFixtures();
     return 0;
 }
 
@@ -230,6 +240,41 @@ static void WriteGoldenOutOfGamutFixture()
     string dngPath = Path.Combine(dir, "sample.dng");
     File.WriteAllBytes(dngPath, dng);
     Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
+}
+
+// ── Golden orientation fixtures (--golden-orientation) ──────────────────
+//
+// Eight 96x64 LinearRaw DNGs, one per TIFF Orientation value 1-8, with red following the column and blue
+// the row so every flip and turn is visible. Native dng_validate turns the final image upright; the
+// rendered-golden test turns the managed render the same way and compares. Written to
+// tests/golden/21_orientation_<n>/sample.dng; capture native with
+//   dng_validate -tif <folder>\rendered.tif <folder>\sample.dng
+// for each folder.
+static void WriteGoldenOrientationFixtures()
+{
+    string repoRoot = FindRepoRoot();
+    const int width = 96, height = 64;
+    var pixels = new ushort[width * height * 3];
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = (y * width + x) * 3;
+            pixels[i] = (ushort)(60000 * (x + 1) / width);
+            pixels[i + 1] = 20000;
+            pixels[i + 2] = (ushort)(60000 * (y + 1) / height);
+        }
+
+    for (ushort orientation = 1; orientation <= 8; orientation++)
+    {
+        ushort o = orientation;
+        string dir = Path.Combine(repoRoot, "tests", "golden", $"21_orientation_{o}");
+        Directory.CreateDirectory(dir);
+        byte[] dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, width, height, planes: 3, bigEndian: false,
+            configureIfd: (ifd, be) => ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.Orientation, o, be)));
+        string dngPath = Path.Combine(dir, "sample.dng");
+        File.WriteAllBytes(dngPath, dng);
+        Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
+    }
 }
 
 // ── Golden copier-gain fixture (--golden-copier-gains) ──────────────────

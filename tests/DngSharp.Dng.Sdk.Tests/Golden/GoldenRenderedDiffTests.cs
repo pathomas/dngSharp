@@ -120,9 +120,12 @@ public class GoldenRenderedDiffTests(ITestOutputHelper output)
         if (JxlDecoder.IsAvailable) registry.Register(new JxlDecoder());
 
         var prepared = DngRenderer.Prepare(stream, container, registry);
-        var managed = DngRenderer.RenderRgb8(prepared, new RenderSettings());
+        // Native writes the final image turned upright (dng_validate.cpp Rotate); turn the managed render the same way.
+        var (managed, w, h) = OrientedImage.Rotate(
+            DngRenderer.RenderRgb8(prepared, new RenderSettings()),
+            (int)prepared.Stage3.Bounds.W, (int)prepared.Stage3.Bounds.H, 3,
+            DngSharp.Dng.Sdk.Primitives.DngOrientation.FromTiff(prepared.Orientation));
 
-        int w = (int)prepared.Stage3.Bounds.W, h = (int)prepared.Stage3.Bounds.H;
         Assert.Equal((int)nw, w);
         Assert.Equal((int)nh, h);
         Assert.Equal(3u, nplanes);

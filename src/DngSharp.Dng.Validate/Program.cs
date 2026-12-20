@@ -397,12 +397,22 @@ static class Cli
         timer.Lap("color transform + tone map");
 
         var bounds = prepared.Stage3.Bounds;
-        int w = (int)bounds.W, h = (int)bounds.H;
+        int storedW = (int)bounds.W, storedH = (int)bounds.H;
+
+        // Native dng_validate turns the final image upright before writing it
+        // (finalImage->Rotate (negative->Orientation ())), so every output here is turned too, and the TIFF
+        // carries no Orientation tag. Orientations 5-8 swap the width and height.
+        var orientation = DngSharp.Dng.Sdk.Primitives.DngOrientation.FromTiff(prepared.Orientation);
+        byte[] Upright(byte[] pixels, int bytesPerPixel) =>
+            OrientedImage.Rotate(pixels, storedW, storedH, bytesPerPixel, orientation).Pixels;
+        bool swaps = orientation.IsValid && orientation.FlipD;
+        int w = swaps ? storedH : storedW, h = swaps ? storedW : storedH;
+        var uprightBounds = new DngSharp.Dng.Sdk.Primitives.DngRect(0, 0, h, w);
 
         if (opts.JpegOutput is { } jpegPath)
         {
             Console.WriteLine("  Encoding JPEG ...");
-            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
+            var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
             timer.Lap("gamma + quantize");
             var jpegBytes = JpegEncoder.Encode(rgbBytes, w, h);
             timer.Lap("JPEG encode");
@@ -420,21 +430,20 @@ static class Cli
                 timer.Lap("render 16-bit RGB");
                 var bytes16 = new byte[rgb16.Length * 2];
                 Buffer.BlockCopy(rgb16, 0, bytes16, 0, bytes16.Length);
-                var img16 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16);
-                img16.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16, bytes16));
-                StageImageWriter.Write(img16, tifPath, prepared.Orientation);
+                bytes16 = Upright(bytes16, 6);
+                var img16 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16);
+                img16.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16, bytes16));
+                StageImageWriter.Write(img16, tifPath);
             }
             else
             {
                 // Same 8-bit sRGB-gamma pixels as -jpeg, stored losslessly as an
-                // uncompressed chunky RGB TIFF (mirrors dng_validate -tif).
-                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
+                // uncompressed chunky RGB TIFF (mirrors dng_validate -tif: upright, no Orientation tag).
+                var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
                 timer.Lap("gamma + quantize");
-                var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
-                rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
-                // Mirror dng_validate -tif: pixels stay unrotated; carry the
-                // source's Orientation tag so viewers display it correctly.
-                StageImageWriter.Write(rgb8, tifPath, prepared.Orientation);
+                var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
+                rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
+                StageImageWriter.Write(rgb8, tifPath);
             }
             timer.Lap("TIFF write");
             Console.WriteLine($"  → wrote {new FileInfo(tifPath).Length:N0} bytes to {tifPath}");
@@ -443,7 +452,7 @@ static class Cli
         if (opts.PngOutput is { } pngPath)
         {
             Console.WriteLine("  Encoding PNG ...");
-            var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
+            var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
             timer.Lap("gamma + quantize");
             var pngBytes = PngEncoder.Encode(rgbBytes, w, h);
             timer.Lap("PNG encode");
@@ -457,13 +466,13 @@ static class Cli
             if (opts.HdrMode)
             {
                 Console.WriteLine("  Encoding HDR WebP ...");
-                var floatBytes = linearRgb.GetTile(linearRgb.Bounds).Memory.ToArray();
+                var floatBytes = Upright(linearRgb.GetTile(linearRgb.Bounds).Memory.ToArray(), 3 * sizeof(float));
                 webpBytes = WebPEncoder.EncodeHdr(floatBytes, w, h);
             }
             else
             {
                 Console.WriteLine("  Encoding WebP ...");
-                var rgbBytes = DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput);
+                var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
                 webpBytes = WebPEncoder.EncodeSdr(rgbBytes, w, h);
             }
             timer.Lap("WebP encode");
