@@ -10,6 +10,13 @@
 
 ### Color-profile remaining items
 
+- `lightroom-look` **[in progress; decided with the user 2026-12-19]** — The test DNG/JPEG pairs carry Lightroom
+  settings native ignores. Decisions: apply crs:Exposure2012 as a render exposure (done, `210a661`); port native
+  `dng_big_table` / `dng_look_table` decoding and apply the file's Look (e.g. Adobe Color: look table from Camera
+  Raw's installed profiles, plus its ToneCurvePV2012) as an opt-in render setting, measured against the reference
+  JPEGs; for the float HDR merges, render both ways (native exposure, and a linear pre-scale that recovers
+  highlights) and compare. Other develop settings (Highlights, Shadows, Vibrance, HSL) stay out of scope.
+
 - `extra-camera-profiles` **[low priority]** — `ExtraCameraProfiles` (0xC6F5) is not read. Sample
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
