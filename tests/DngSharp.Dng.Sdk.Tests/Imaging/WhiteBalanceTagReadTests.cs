@@ -50,6 +50,62 @@ public class WhiteBalanceTagReadTests
         Assert.Null(shared.AnalogBalance);
     }
 
+    // Native checks (dng_shared.cpp ParseTag, dng_parse_utils.cpp ParseVectorTag / CheckTagCount /
+    // CheckColorImage, dng_negative.cpp SetCameraNeutral): AnalogBalance and AsShotNeutral need exactly one
+    // value per colour plane (ColorMatrix1's count / 3), AsShotWhiteXY exactly two, none of them is used
+    // without ColorMatrix1, and a neutral whose largest entry is not above 0 is cleared.
+    [Fact]
+    public void An_invalid_neutral_does_not_hide_a_valid_white_xy()
+    {
+        var shared = Read((ifd, be) =>
+        {
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, [0, 0, 0], be));
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotWhiteXY, [0.3457, 0.3585], be));
+        });
+        Assert.Null(shared.AsShotNeutral);
+        Assert.NotNull(shared.AsShotWhiteXy);
+        Assert.Equal(0.3457, shared.AsShotWhiteXy!.Value.X, 4);
+    }
+
+    [Fact]
+    public void A_neutral_with_the_wrong_count_does_not_hide_a_valid_white_xy()
+    {
+        var shared = Read((ifd, be) =>
+        {
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, [0.5, 1, 0.6, 1], be));
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotWhiteXY, [0.3457, 0.3585], be));
+        });
+        Assert.Null(shared.AsShotNeutral);
+        Assert.NotNull(shared.AsShotWhiteXy);
+    }
+
+    [Fact]
+    public void An_analog_balance_with_the_wrong_count_is_ignored()
+    {
+        var shared = Read((ifd, be) => ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AnalogBalance, [2, 1, 1, 1], be)));
+        Assert.Null(shared.AnalogBalance);
+    }
+
+    [Fact]
+    public void A_white_xy_with_the_wrong_count_is_ignored()
+    {
+        var shared = Read((ifd, be) => ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotWhiteXY, [0.3457, 0.3585, 1], be)));
+        Assert.Null(shared.AsShotWhiteXy);
+    }
+
+    [Fact]
+    public void White_balance_tags_are_ignored_without_color_matrix_1()
+    {
+        var shared = Read((ifd, be) =>
+        {
+            ifd.Entries.RemoveAll(e => e.Tag == DngTagCode.ColorMatrix1);
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AnalogBalance, [2, 1, 2], be));
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, [0.5, 1, 0.6], be));
+        });
+        Assert.Null(shared.AnalogBalance);
+        Assert.Null(shared.AsShotNeutral);
+    }
+
     [Fact]
     public void The_neutral_wins_when_both_white_tags_are_present()
     {

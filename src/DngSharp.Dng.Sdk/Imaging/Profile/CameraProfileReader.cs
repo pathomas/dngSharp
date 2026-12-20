@@ -31,30 +31,40 @@ public static class CameraProfileReader
         ArgumentNullException.ThrowIfNull(ifd);
         ArgumentNullException.ThrowIfNull(shared);
 
-        // Native reads these three with TagValue_real64 whatever their type (dng_shared.cpp ParseTag: the
-        // CheckTagType result is not used), so any numeric type is read.
-        if (ifd.Find(DngTagCode.AnalogBalance) is { } analogBalance)
+        // White-balance tags, as native reads them (dng_shared.cpp ParseTag):
+        // - any numeric type, read with TagValue_real64 (the CheckTagType result is not used);
+        // - none of them without a known colour-plane count, ColorMatrix1's count / 3 pinned to
+        //   kMaxColorPlanes (CheckColorImage);
+        // - AnalogBalance and AsShotNeutral with exactly one value per plane, AsShotWhiteXY with exactly two
+        //   (ParseVectorTag / CheckTagCount);
+        // - AnalogBalance cleared when its smallest entry is not above 0 (SetAnalogBalance), the neutral when its
+        //   largest is not (SetCameraNeutral);
+        // - AsShotWhiteXY used only when there is no valid neutral (dng_negative.cpp, !HasCameraNeutral ()).
+        int colorPlanes = ifd.Find(DngTagCode.ColorMatrix1) is { } cm1
+            ? (int)System.Math.Min(cm1.Count / 3, (ulong)DngLimits.MaxColorPlanes)
+            : 0;
+        if (colorPlanes > 0)
         {
-            var values = ReadReal64(stream, analogBalance, bigEndian);
-            // Native SetAnalogBalance clears an AnalogBalance whose smallest entry is not above 0.
-            if (values.Length > 0 && values.All(v => v > 0.0))
-                shared.AnalogBalance = ToVector(values, analogBalance.Tag);
-        }
+            if (ifd.Find(DngTagCode.AnalogBalance) is { } analogBalance)
+            {
+                var values = ReadReal64(stream, analogBalance, bigEndian);
+                if (values.Length == colorPlanes && values.All(v => v > 0.0))
+                    shared.AnalogBalance = ToVector(values, analogBalance.Tag);
+            }
 
-        if (ifd.Find(DngTagCode.AsShotNeutral) is { } asShotNeutral)
-        {
-            var values = ReadReal64(stream, asShotNeutral, bigEndian);
-            if (values.Length > 0)
-                shared.SetAsShotNeutral(ToVector(values, asShotNeutral.Tag));
-        }
+            if (ifd.Find(DngTagCode.AsShotNeutral) is { } asShotNeutral)
+            {
+                var values = ReadReal64(stream, asShotNeutral, bigEndian);
+                if (values.Length == colorPlanes && values.Max() > 0.0)
+                    shared.SetAsShotNeutral(ToVector(values, asShotNeutral.Tag));
+            }
 
-        // Native uses AsShotWhiteXY only when there is no camera neutral (dng_negative.cpp: SetCameraWhiteXY
-        // after the neutral, guarded by !HasCameraNeutral ()), so a neutral wins when both are present.
-        if (ifd.Find(DngTagCode.AsShotWhiteXY) is { } asShotWhiteXy && shared.AsShotNeutral is null)
-        {
-            var values = ReadReal64(stream, asShotWhiteXy, bigEndian);
-            if (values.Length >= 2)
-                shared.SetAsShotWhiteXy(new XyCoord(values[0], values[1]));
+            if (ifd.Find(DngTagCode.AsShotWhiteXY) is { } asShotWhiteXy && shared.AsShotNeutral is null)
+            {
+                var values = ReadReal64(stream, asShotWhiteXy, bigEndian);
+                if (values.Length == 2)
+                    shared.SetAsShotWhiteXy(new XyCoord(values[0], values[1]));
+            }
         }
 
         if (ifd.Find(DngTagCode.BaselineExposure) is { } baselineExposure)
