@@ -71,6 +71,12 @@ public sealed class PreparedNegative
     public string? SemanticMaskWarning { get; init; }
 
     /// <summary>
+    /// Lightroom's develop exposure (<c>crs:Exposure2012</c>, in stops) from the file's XMP, or null. Native ignores it;
+    /// a caller can pass it as <see cref="RenderSettings.Exposure"/>.
+    /// </summary>
+    public double? XmpExposure2012 { get; init; }
+
+    /// <summary>
     /// A copy of this negative with a different Stage 3 image; everything else is shared. Used by the compare
     /// tool to apply white-balance gains without re-reading the file.
     /// </summary>
@@ -90,6 +96,7 @@ public sealed class PreparedNegative
         Stage3OriginY = Stage3OriginY,
         SemanticMasks = SemanticMasks,
         SemanticMaskWarning = SemanticMaskWarning,
+        XmpExposure2012 = XmpExposure2012,
     };
 }
 
@@ -97,10 +104,15 @@ public sealed class PreparedNegative
 /// <param name="ColorSpace">Output primaries.</param>
 /// <param name="ToneMapToSdr">Intent flag for the caller. RenderRgb8 requires true. RenderLinear values do not depend on it.</param>
 /// <param name="ProfileOverride">Replaces the embedded profile for this render only.</param>
+/// <param name="Exposure">
+/// Render exposure in stops (native <c>dng_render::SetExposure</c>), added to the total baseline exposure for the
+/// exposure ramp and the negative-exposure tone. 0 is native dng_validate's render.
+/// </param>
 public sealed record RenderSettings(
     OutputColorSpace ColorSpace = OutputColorSpace.Srgb,
     bool ToneMapToSdr = true,
-    DngCameraProfile? ProfileOverride = null);
+    DngCameraProfile? ProfileOverride = null,
+    double Exposure = 0.0);
 
 /// <summary>
 /// The DNG → RGB render chain. <see cref="Prepare"/> does the slow decode,
@@ -265,6 +277,7 @@ public static class DngRenderer
             Stage3OriginY = stage3OriginY,
             SemanticMasks = semanticMasks,
             SemanticMaskWarning = semanticMaskWarning,
+            XmpExposure2012 = ReadXmpExposure2012(container, stream),
         };
     }
 
@@ -300,7 +313,8 @@ public static class DngRenderer
         bool overrange = profile?.DynamicRange == ProfileDynamicRange.HighDynamicRange;
 
         // Native exposure ramp with shadow recovery, then negative-exposure darkening.
-        double exposure = baselineExposure;   // user exposure is 0 in this render
+        // Native: exposure = fParams.Exposure () + fBaselineExposure. The gain-map weight keeps the baseline alone.
+        double exposure = s.Exposure + baselineExposure;
         double white = 1.0 / System.Math.Pow(2.0, System.Math.Max(0.0, exposure));
         // Output-referred files and DefaultBlackRender = None use no shadow ramp (native fShadows = 0).
         // Otherwise fShadows = 5.0, scaled by the file's ShadowScale, in units of 0.001. Native also multiplies by
@@ -520,6 +534,27 @@ public static class DngRenderer
         return 1;
     }
 
+    private static double? ReadXmpExposure2012(DngContainer container, DngStream stream)
+    {
+        if (container.TopLevelIfds.Count == 0) return null;
+        return container.TopLevelIfds[0].Find(DngTagCode.XMP) is { } xmp
+            ? XmpExposure2012(Imaging.Profile.CameraProfileReader.ReadTagBytes(stream, xmp).Span)
+            : null;
+    }
+
+    private const string XmpCrsNamespace = "http://ns.adobe.com/camera-raw-settings/1.0/";
+
+    /// <summary>
+    /// Lightroom's <c>crs:Exposure2012</c> (stops) from an XMP packet, or null when absent, unreadable or the packet does
+    /// not parse. Read like <see cref="XmpOrientation"/>: a top-level property, by namespace.
+    /// </summary>
+    public static double? XmpExposure2012(ReadOnlySpan<byte> packet)
+    {
+        var value = XmpTopLevelProperty(packet, XmpCrsNamespace, "Exposure2012")?.Trim();
+        return double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ev)
+            && double.IsFinite(ev) ? ev : null;
+    }
+
     private const string XmpTiffNamespace = "http://ns.adobe.com/tiff/1.0/";
     private const string RdfNamespace = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
 
@@ -533,7 +568,14 @@ public static class DngRenderer
     /// read from <c>rdf:value</c>); the namespace decides, not the prefix. The value is read like native's
     /// <c>Get_uint32</c> (<c>sscanf ("%u")</c>).
     /// </summary>
-    internal static uint? XmpOrientation(ReadOnlySpan<byte> packet)
+    internal static uint? XmpOrientation(ReadOnlySpan<byte> packet) =>
+        XmpTopLevelProperty(packet, XmpTiffNamespace, "Orientation") is { } value ? Orientation1To8(value) : null;
+
+    /// <summary>
+    /// The first top-level <c>rdf:Description</c> property <paramref name="ns"/>:<paramref name="name"/> (attribute,
+    /// element or qualified <c>rdf:value</c>), or null when absent or when the whole packet does not parse.
+    /// </summary>
+    private static string? XmpTopLevelProperty(ReadOnlySpan<byte> packet, string ns, string name)
     {
         if (packet.IsEmpty || packet.Length > MaxXmpBytes) return null;
         string? value = null;
@@ -566,11 +608,11 @@ public static class DngRenderer
                 else if (rdfDepth >= 0 && reader.Depth == rdfDepth + 1
                     && reader.NamespaceURI == RdfNamespace && reader.LocalName == "Description")
                 {
-                    value ??= reader.GetAttribute("Orientation", XmpTiffNamespace);
+                    value ??= reader.GetAttribute(name, ns);
                     if (!reader.IsEmptyElement) descriptionDepth = reader.Depth;
                 }
                 else if (descriptionDepth >= 0 && reader.Depth == descriptionDepth + 1
-                    && reader.NamespaceURI == XmpTiffNamespace && reader.LocalName == "Orientation")
+                    && reader.NamespaceURI == ns && reader.LocalName == name)
                 {
                     string property = PropertyValue(reader);
                     value ??= property;
@@ -581,7 +623,7 @@ public static class DngRenderer
         {
             return null;
         }
-        return value is null ? null : Orientation1To8(value);
+        return value;
     }
 
     /// <summary>A simple property's text, or the <c>rdf:value</c> of a qualified one. Leaves the reader on its end.</summary>

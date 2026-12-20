@@ -191,6 +191,12 @@ static class Cli
         public int? Threads { get; set; }
         public bool Timing { get; set; }
 
+        /// <summary>Render exposure in stops (-exposure; native dng_render::SetExposure).</summary>
+        public double Exposure { get; set; }
+
+        /// <summary>-xmp-exposure: add the file's Lightroom crs:Exposure2012 to the render exposure.</summary>
+        public bool XmpExposure { get; set; }
+
         /// <summary>Build the <see cref="DngHost"/> that carries these options into the SDK.</summary>
         public DngHost CreateHost() => new() { MaxThreads = Threads };
     }
@@ -205,6 +211,16 @@ static class Cli
             {
                 case "-v":
                     opts.Verbose = true;
+                    break;
+                case "-exposure":
+                    if (i + 1 >= args.Length
+                        || !double.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ev)
+                        || !double.IsFinite(ev))
+                        throw new DngException(DngError.Unknown, "-exposure requires a number of stops");
+                    opts.Exposure = ev;
+                    break;
+                case "-xmp-exposure":
+                    opts.XmpExposure = true;
                     break;
                 case "-profile":
                     if (i + 1 >= args.Length)
@@ -387,7 +403,10 @@ static class Cli
 
         Console.WriteLine("  Decoding and linearizing ...");
         var prepared = DngRenderer.Prepare(stream, container, registry, host, timer.Lap);
-        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile);
+        double exposure = opts.Exposure + (opts.XmpExposure ? prepared.XmpExposure2012 ?? 0.0 : 0.0);
+        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure);
+        if (exposure != 0.0)
+            Console.WriteLine($"  (render exposure {exposure:+0.00;-0.00} EV)");
         if (prepared.MaskWarning is { } maskWarning)
             Console.WriteLine($"  ($maskWarning)");
 
