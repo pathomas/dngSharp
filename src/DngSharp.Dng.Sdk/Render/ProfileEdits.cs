@@ -30,11 +30,19 @@ public sealed record ProfileEdits(double ExposureOffset = 0.0, double RedGain = 
     }
 
     /// <summary>
-    /// The negative with the white-balance gains applied to its red and blue Stage 3 planes (planes 0 and 2 of
-    /// the camera-space image). Returns the same negative when both gains are 1. The source negative is not
-    /// changed. Stage 3 must be Float32; the render's linear planes are.
+    /// The negative with the white-balance gains applied to its Stage 3 camera values. Returns the same negative
+    /// when both gains are 1. The source negative is not changed. Stage 3 must be Float32; the render's linear
+    /// planes are.
+    /// <para>Plane i is multiplied by <c>m × g_i</c>, where g is <see cref="CameraGains"/> and
+    /// <c>m = max_i(cameraWhite_i / g_i)</c> for the camera white the render uses (native <c>fCameraWhite</c>,
+    /// largest entry 1). The factor m keeps the white balance free of an exposure change, as a change of the
+    /// white in a DNG is: native renormalises the camera white so its largest entry is 1. It also makes this
+    /// render equal to the render of a copy written with <see cref="Writer.DngCopier.Copy"/> and these gains.
+    /// With green at 1 and red and blue gains at or above their camera-white ratios, m is 1.</para>
     /// </summary>
-    public PreparedNegative ApplyGains(PreparedNegative n)
+    /// <param name="n">The prepared negative.</param>
+    /// <param name="profile">The profile the render uses, when it overrides the file's own; it decides the camera white.</param>
+    public PreparedNegative ApplyGains(PreparedNegative n, DngCameraProfile? profile = null)
     {
         ArgumentNullException.ThrowIfNull(n);
         if (RedGain == 1.0 && BlueGain == 1.0) return n;
@@ -43,17 +51,23 @@ public sealed record ProfileEdits(double ExposureOffset = 0.0, double RedGain = 
         if (source.PixelType != PixelType.Float32 || source.Planes < 3)
             throw new NotSupportedException("White-balance gains need a Float32 image with at least three planes.");
 
+        var gains = CameraGains(3);
+        var cameraWhite = Stage3Renderer.ResolveCameraWhite(profile ?? n.Profile, n.Shared);
+        double m = 0.0;
+        for (int i = 0; i < 3; i++) m = System.Math.Max(m, cameraWhite[i] / gains[i]);
+        var scale = new float[3];
+        for (int i = 0; i < 3; i++) scale[i] = (float)(m * gains[i]);
+
         var copy = new SimpleImage(source.Bounds, source.Planes, source.PixelType);
         source.Buffer.AsByteSpan().CopyTo(copy.Buffer.AsByteSpan());
         var floats = copy.Buffer.AsTypedSpan<float>();
         var area = source.Bounds;
         for (int row = (int)area.T; row < (int)area.B; row++)
         for (int col = (int)area.L; col < (int)area.R; col++)
+        for (int plane = 0; plane < 3; plane++)
         {
-            int local = (int)(copy.Buffer.OffsetBytes(row, col, 0) / sizeof(float));
-            int blue = (int)(copy.Buffer.OffsetBytes(row, col, 2) / sizeof(float));
-            floats[local] = (float)(floats[local] * RedGain);
-            floats[blue] = (float)(floats[blue] * BlueGain);
+            int at = (int)(copy.Buffer.OffsetBytes(row, col, (uint)plane) / sizeof(float));
+            floats[at] *= scale[plane];
         }
         return n.WithStage3(copy);
     }

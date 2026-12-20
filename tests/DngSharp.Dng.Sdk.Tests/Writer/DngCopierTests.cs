@@ -364,13 +364,17 @@ public class DngCopierTests
         Assert.Throws<ArgumentException>(() => CopyWithGains(dng, DngVector.Of(1.1, 1)));
     }
 
+    // (1.25, 0.8): every gain above its camera-white ratio, so the exposure factor m is 1.
+    // (1.25, 0.5) and (0.4, 1.3): a gain below its ratio, so m is not 1 (the white is renormalised).
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void Copy_with_gains_renders_as_the_gained_negative(bool withAnalogBalance)
+    [InlineData(false, 1.25, 0.8)]
+    [InlineData(true, 1.25, 0.8)]
+    [InlineData(false, 1.25, 0.5)]
+    [InlineData(true, 0.4, 1.3)]
+    public void Copy_with_gains_renders_as_the_gained_negative(bool withAnalogBalance, double red, double blue)
     {
         var dng = WhiteBalanceFixture(false, withAnalogBalance ? [0.9, 1, 1.1] : null, [0.5, 1, 0.6], null);
-        var edits = new ProfileEdits(RedGain: 1.25, BlueGain: 0.8);
+        var edits = new ProfileEdits(RedGain: red, BlueGain: blue);
 
         byte[] gained;
         using (var stream = DngMemoryStream.Wrap(dng))

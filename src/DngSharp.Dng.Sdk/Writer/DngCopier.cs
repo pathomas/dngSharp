@@ -42,13 +42,14 @@ public static class DngCopier
     /// Writes a copy of the DNG to <paramref name="dest"/>. When
     /// <paramref name="replaceProfile"/> is set, the profile tags of IFD 0 are replaced
     /// by that profile's tags (see <see cref="CameraProfileWriter"/>).
-    /// <para>When <paramref name="cameraGains"/> is set (one value per colour plane), the copy renders as the
-    /// raw values multiplied by those gains: AnalogBalance and AsShotNeutral are divided by them, plane by
-    /// plane, and the pixel data is unchanged. The colour model is XYZtoCamera = AnalogBalance ×
-    /// CameraCalibration × ColorMatrix (native <c>dng_color_spec</c> constructor), so dividing both tags by
-    /// the gain leaves the white point and the reference neutral unchanged and multiplies CameraToPCS by the
-    /// gain. AsShotWhiteXY is device-independent and is kept. Null or all-ones gains copy the tags as they are.
-    /// Raw values that a gain above 1 would have pushed past the white level are not clipped the same way.</para>
+    /// <para>When <paramref name="cameraGains"/> is set (one value per colour plane), AnalogBalance and
+    /// AsShotNeutral are divided by them, plane by plane, and the pixel data is unchanged. The colour model is
+    /// XYZtoCamera = AnalogBalance × CameraCalibration × ColorMatrix (native <c>dng_color_spec</c> constructor),
+    /// so the white point stays the same. Native renormalises the camera white so its largest entry is 1
+    /// (<c>SetWhiteXY</c>), so the copy renders as the raw values multiplied by <c>m × g</c>, clipped at the
+    /// camera white, with <c>m = max_i(cameraWhite_i / g_i)</c>: exactly what
+    /// <see cref="Render.ProfileEdits.ApplyGains"/> does. A uniform scale of the gains does not change the copy.
+    /// AsShotWhiteXY is device-independent and is kept. Null or all-ones gains copy the tags as they are.</para>
     /// </summary>
     /// <exception cref="ArgumentException">A gain is not finite and positive, or the count is not the plane count.</exception>
     public static void Copy(DngStream source, DngContainer container, DngStream dest, DngCameraProfile? replaceProfile = null,
