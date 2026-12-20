@@ -118,8 +118,8 @@ public class SemanticMaskResamplerTests
         Assert.Equal((64, 64), ((int)prepared.SemanticMasks[0].Image.Bounds.W, (int)prepared.SemanticMasks[0].Image.Bounds.H));
         var (withoutMask, _) = Render(Dng(false));
         Assert.NotEqual(withoutMask, withMask);
-        // The left quarter of the mask (columns 0-15 of 32) is full: the left eighth of the image is fully masked,
-        // the right half not at all.
+        // The left half of the mask (columns 0-15 of 32) is full, which maps to image columns 0-31: column 0 is fully
+        // masked, column 63 not at all.
         Assert.NotEqual(withoutMask.AsSpan(0, 3).ToArray(), withMask.AsSpan(0, 3).ToArray());
         Assert.Equal(withoutMask.AsSpan(63 * 3, 3).ToArray(), withMask.AsSpan(63 * 3, 3).ToArray());
     }

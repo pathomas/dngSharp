@@ -303,10 +303,10 @@ static void WriteGoldenCopierGainsFixture()
 
 // ── Golden RGB-table fixtures (--golden-rgbtables) ──────────────────────
 //
-// Three 256x256 DNG 1.6 files with RGBTables and, for the last two, two semantic masks on the image
-// grid. 16: background table only. 17: weighted sum. 18: sequential. The tables are simple channel
-// maps on a 17-division grid, so each change is visible per channel. Masks are on the image grid,
-// not half resolution, because resampling masks is not ported yet. Capture native with
+// 256x256 DNG 1.6 files with RGBTables. 16: background table only. 17: weighted sum and 18: sequential, with
+// two masks on the image grid. 22: as 18 with half-resolution masks (ramps). 23: as 18 with 170x170 masks holding
+// hard edges, which a wrong resample kernel or phase changes visibly. The tables are simple channel maps on a
+// 17-division grid, so each change is visible per channel. Capture native with
 //   dng_validate -tif <folder>\rendered.tif <folder>\sample.dng
 // for each folder under tests\golden\.
 static void WriteGoldenRgbTablesFixtures()
@@ -376,6 +376,27 @@ static void WriteGoldenRgbTablesFixtures()
             skyHalf[y * half + x] = (byte)(2 * x);
             personHalf[y * half + x] = (byte)(2 * y);
         }
+    // 23: as 18, with 170 x 170 masks (ratio about 1.506) holding hard edges: a step at column 85 and an 11-pixel
+    // checkerboard. A wrong kernel, a phase error or wrong edge repeat changes the render visibly here, where a
+    // ramp (fixture 22) would not show it.
+    const int odd = 170;
+    var skyStep = new byte[odd * odd];
+    var personChecker = new byte[odd * odd];
+    for (int y = 0; y < odd; y++)
+        for (int x = 0; x < odd; x++)
+        {
+            skyStep[y * odd + x] = x < 85 ? (byte)255 : (byte)0;
+            personChecker[y * odd + x] = ((x / 11) + (y / 11)) % 2 == 0 ? (byte)255 : (byte)0;
+        }
+    Write("23_synthetic_rgbtables_oddmask", SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(
+        size,
+        [
+            new SyntheticDngBuilder.SemanticMaskSpec("sky", null, odd, odd, skyStep),
+            new SyntheticDngBuilder.SemanticMaskSpec("person", null, odd, odd, personChecker),
+        ],
+        rgbTables: MaskedRgbTables.Create(RgbTableComposite.Sequential, all),
+        dngVersion: dngVersion, mainPixels: pixels));
+
     Write("22_synthetic_rgbtables_halfmask", SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(
         size,
         [

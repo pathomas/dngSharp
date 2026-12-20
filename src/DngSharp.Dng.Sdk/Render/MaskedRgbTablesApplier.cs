@@ -23,11 +23,10 @@ namespace DngSharp.Dng.Sdk.Render;
 /// background is weighted by 1 - min(1, sum of the masks); the sum is divided by the total weight.
 /// </para>
 /// <para>
-/// Masks must be on the render grid. Native resamples a mask that is not (native
-/// <c>ResizeSemanticMasksToMatchStage3</c>); that is not ported yet, so such a table is skipped and
-/// its mask name is listed in <see cref="SkippedMasks"/>. Known gap: the background weight is computed
-/// from the masks that are on the grid only, so with a skipped mask the background keeps weight that
-/// native would give to the skipped table.
+/// Masks must be on the render grid. <see cref="DngRenderer.Prepare"/> resamples every mask to it first, as native
+/// does (<c>ResizeSemanticMasksToMatchStage3</c>, ported as <see cref="Pipeline.SemanticMaskResampler"/>). A caller that
+/// builds the applier directly with a mask off the grid gets that table skipped and its mask name listed in
+/// <see cref="SkippedMasks"/>; the background weight is then computed from the masks on the grid only.
 /// </para>
 /// </summary>
 public sealed class MaskedRgbTablesApplier
