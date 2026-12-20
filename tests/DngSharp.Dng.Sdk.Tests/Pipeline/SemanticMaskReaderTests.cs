@@ -149,8 +149,10 @@ public class SemanticMaskReaderTests
     }
 
     [Fact]
-    public void Mask_pixels_are_float32_normalised_to_zero_to_one()
+    public void Eight_bit_mask_is_held_as_eight_bit()
     {
+        // Plan 2026-12-19 Task 7: a mask keeps the file's sample type (native keeps it too, and resamples in it),
+        // so an 8-bit 6000 x 4000 mask takes 24 MB instead of 96 MB as Float32.
         var dng = SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(8,
         [
             new SyntheticDngBuilder.SemanticMaskSpec("sky", null, 4, 4, [0, 128, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
@@ -158,13 +160,28 @@ public class SemanticMaskReaderTests
 
         var image = Read(dng)[0].Image;
 
-        Assert.Equal(PixelType.Float32, image.PixelType);
+        Assert.Equal(PixelType.UInt8, image.PixelType);
         Assert.Equal(1u, image.Planes);
-        var floats = MemoryMarshal.Cast<byte, float>(image.Buffer.AsByteSpan()).ToArray();
-        float At(int r, int c) => floats[(int)(image.Buffer.OffsetBytes(r, c, 0) / sizeof(float))];
-        Assert.Equal(0f, At(0, 0), 6);
-        Assert.Equal(128f / 255f, At(0, 1), 6);
-        Assert.Equal(1f, At(0, 2), 6);
+        Assert.Equal(4 * 4, image.Buffer.AsByteSpan().Length);
+        Assert.Equal(128, image.Buffer.AsByteSpan()[(int)image.Buffer.OffsetBytes(0, 1, 0)]);
+    }
+
+    [Fact]
+    public void ReadRow_normalises_to_zero_to_one()
+    {
+        var dng = SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(8,
+        [
+            new SyntheticDngBuilder.SemanticMaskSpec("sky", null, 4, 4, [0, 128, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+        ]);
+
+        var mask = Read(dng)[0];
+        var row = new float[4];
+        mask.ReadRow((int)mask.Image.Bounds.T, row);
+
+        Assert.Equal(0f, row[0], 6);
+        Assert.Equal(128f / 255f, row[1], 6);
+        Assert.Equal(1f, row[2], 6);
+        Assert.Throws<ArgumentException>(() => mask.ReadRow((int)mask.Image.Bounds.T, new float[3]));
     }
 
     [Fact]

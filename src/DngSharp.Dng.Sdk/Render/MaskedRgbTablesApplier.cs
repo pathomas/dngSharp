@@ -218,16 +218,12 @@ public sealed class MaskedRgbTablesApplier
     /// <summary>The mask's pixels on the render grid, row-major, clamped to 0..1.</summary>
     private float[] Samples(SemanticMask mask)
     {
+        // The mask is on the grid (OnGrid): same size as the frame. Rows are read in the mask's own coordinates.
         var img = mask.Image;
-        var floats = MemoryMarshal.Cast<byte, float>(img.Buffer.AsByteSpan());
         int w = _width, h = (int)_frame.H;
         var result = new float[w * h];
-        for (int r = (int)_frame.T; r < (int)_frame.B; r++)
-            for (int c = (int)_frame.L; c < (int)_frame.R; c++)
-            {
-                long o = img.Buffer.OffsetBytes(r, c, 0) / sizeof(float);
-                result[(r - (int)_frame.T) * w + (c - (int)_frame.L)] = float.Clamp(floats[(int)o], 0f, 1f);
-            }
+        for (int r = 0; r < h; r++)
+            mask.ReadRow((int)img.Bounds.T + r, result.AsSpan(r * w, w));
         return result;
     }
 }

@@ -77,7 +77,7 @@ public static class SemanticMaskReader
             {
                 Name = name,
                 InstanceId = instanceId,
-                Image = ToFloat32(pixels),
+                Image = CheckedMask(pixels),
                 Origin = origin,
                 WholeImageArea = whole,
             });
@@ -86,38 +86,17 @@ public static class SemanticMaskReader
         return masks;
     }
 
-    /// <summary>Converts a one-plane mask to Float32 in 0..1: integer types scale by their maximum.</summary>
-    private static SimpleImage ToFloat32(SimpleImage src)
+    /// <summary>
+    /// The mask as read, in the file's sample type: one plane of UInt8, UInt16 or Float32. Native keeps the
+    /// sample type too (and resamples in it); <see cref="SemanticMask.ReadRow"/> converts to 0..1 where needed.
+    /// </summary>
+    private static SimpleImage CheckedMask(SimpleImage src)
     {
         if (src.Planes != 1)
             DngThrow.BadFormat($"Semantic mask must have one plane, found {src.Planes}.");
-
-        var dst = new SimpleImage(src.Bounds, 1, PixelType.Float32);
-        var srcBytes = src.Buffer.AsByteSpan();
-        var dstFloats = MemoryMarshal.Cast<byte, float>(dst.Buffer.AsByteSpan());
-        var b = src.Bounds;
-
-        for (int r = b.T; r < b.B; r++)
-            for (int c = b.L; c < b.R; c++)
-            {
-                long so = src.Buffer.OffsetBytes(r, c, 0);
-                long dOff = dst.Buffer.OffsetBytes(r, c, 0) / sizeof(float);
-                dstFloats[(int)dOff] = float.Clamp(src.PixelType switch
-                {
-                    PixelType.UInt8 => srcBytes[(int)so] / 255f,
-                    PixelType.UInt16 => MemoryMarshal.Read<ushort>(srcBytes.Slice((int)so)) / 65535f,
-                    PixelType.Float32 => MemoryMarshal.Read<float>(srcBytes.Slice((int)so)),
-                    _ => DngThrowUnsupported(src.PixelType),
-                }, 0f, 1f);
-            }
-
-        return dst;
-    }
-
-    private static float DngThrowUnsupported(PixelType type)
-    {
-        DngThrow.BadFormat($"Semantic mask pixel type {type} is not supported.");
-        return 0f;
+        if (src.PixelType is not (PixelType.UInt8 or PixelType.UInt16 or PixelType.Float32))
+            DngThrow.BadFormat($"Semantic mask pixel type {src.PixelType} is not supported.");
+        return src;
     }
 
     /// <summary>True when rectangle <paramref name="a"/> lies entirely inside <paramref name="b"/>.</summary>
