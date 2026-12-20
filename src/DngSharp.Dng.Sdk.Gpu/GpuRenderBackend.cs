@@ -14,7 +14,7 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
     public string Name => "GPU";
 
     /// <summary>
-    /// False for HDR (overrange) profiles, look tables, and sRGB-encoded HueSatMaps. These
+    /// False for HDR (overrange) profiles and sRGB-encoded HueSatMaps or look tables. These
     /// are not on the GPU yet. Non-SDR settings are also declined.
     /// </summary>
     public bool CanRender(PreparedNegative n, RenderSettings s)
@@ -23,7 +23,8 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
         var profile = s.ProfileOverride ?? n.Profile;
         if (profile is null) return true;
         if (profile.DynamicRange == ProfileDynamicRange.HighDynamicRange) return false;
-        if (profile.LookTable is not null) return false;
+        if (profile.LookTable is { } look
+            && (look.ValueEncoding != ProfileTableEncoding.Linear || profile.LookTableEncoding != ProfileTableEncoding.Linear)) return false;
         if (profile.HueSatMapEncoding != ProfileTableEncoding.Linear) return false;
         return true;
     }
@@ -31,7 +32,7 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
     public byte[] RenderRgb8(PreparedNegative n, RenderSettings s)
     {
         if (!CanRender(n, s))
-            throw new NotSupportedException("The GPU backend does not implement this render (HDR, look table or sRGB-encoded HueSatMap). Use the CPU backend.");
+            throw new NotSupportedException("The GPU backend does not implement this render (HDR, or an sRGB-encoded HueSatMap or look table). Use the CPU backend.");
 
         var inp = DngRenderer.BuildInputs(n, s);
         var render = new GpuRenderParams(
@@ -49,7 +50,8 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
             GainFrame: inp.GainArea,
             GainOffsetX: inp.GainOffsetX,
             GainOffsetY: inp.GainOffsetY,
-            RgbTables: inp.RgbTables?.GpuPlan());
+            RgbTables: inp.RgbTables?.GpuPlan(),
+            LookTable: inp.LookTable);
 
         var linear = pipeline.Render(n.Stage3, render);
         return DngRenderer.Quantize8(linear, n.Mask);

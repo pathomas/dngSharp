@@ -301,8 +301,73 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         Assert.NotEqual(new CpuRenderBackend().RenderRgb8(uncroppedOffset, s), cpu);
     }
 
+    /// <summary>A 3-D table (hue x sat x val) with hue shifts, saturation and value scales that vary by entry.</summary>
+    private static HueSatMap Table(int hue, int sat, int val, float strength)
+    {
+        var data = new float[hue * sat * val * 3];
+        for (int v = 0; v < val; v++)
+            for (int h = 0; h < hue; h++)
+                for (int t = 0; t < sat; t++)
+                {
+                    int e = ((v * hue + h) * sat + t) * 3;
+                    data[e] = strength * 20f * MathF.Sin(h * 1.3f + v);             // hue shift, degrees
+                    data[e + 1] = 1f + strength * 0.4f * MathF.Cos(t * 0.9f + h);   // saturation scale
+                    data[e + 2] = 1f + strength * 0.25f * MathF.Sin(v * 1.7f + t);  // value scale
+                }
+        return new HueSatMap(hue, sat, val, data);
+    }
+
+    private static int MaxDifference(byte[] a, byte[] b)
+    {
+        int max = 0;
+        for (int i = 0; i < a.Length; i++)
+            max = System.Math.Max(max, System.Math.Abs(a[i] - b[i]));
+        return max;
+    }
+
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(true, 4)]
+    public void Gpu_matches_cpu_with_a_look_table(bool withHueSatMap, int valDivisions)
+    {
+        var profile = Profile(withCurve: true);
+        profile.LookTable = Table(12, 5, valDivisions, 1f);
+        if (withHueSatMap) profile.Illuminants[0].HueSatMap = Table(6, 4, 1, 0.5f);
+        var n = Negative(profile);
+        var s = new RenderSettings();
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+
+        Assert.True(gpuBackend.CanRender(n, s));
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = gpuBackend.RenderRgb8(n, s);
+        Assert.True(MaxDifference(cpu, dev) <= 2, $"max code difference {MaxDifference(cpu, dev)}");
+
+        // Guard: the look table must change the render, or the comparison proves nothing.
+        var plain = Profile(withCurve: true);
+        if (withHueSatMap) plain.Illuminants[0].HueSatMap = Table(6, 4, 1, 0.5f);
+        var without = new CpuRenderBackend().RenderRgb8(Negative(plain), s);
+        int changed = 0;
+        for (int i = 0; i < cpu.Length; i++)
+            if (System.Math.Abs(cpu[i] - without[i]) > 5) changed++;
+        Assert.True(changed > cpu.Length / 10, $"look table changed only {changed} of {cpu.Length} codes");
+    }
+
+    [Theory]
+    [InlineData(0.58)]
+    [InlineData(-0.75)]
+    public void Gpu_matches_cpu_with_a_render_exposure(double ev)
+    {
+        var n = Negative(Profile(withCurve: true));
+        var s = new RenderSettings(Exposure: ev);
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = new GpuRenderBackend(gpu.Pipeline).RenderRgb8(n, s);
+        Assert.True(MaxDifference(cpu, dev) <= 2, $"max code difference {MaxDifference(cpu, dev)}");
+        Assert.NotEqual(new CpuRenderBackend().RenderRgb8(n, new RenderSettings()), cpu);
+    }
+
     [Fact]
-    public void Gpu_declines_hdr_and_look_table()
+    public void Gpu_declines_hdr_and_encoded_look_table()
     {
         var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
         var s = new RenderSettings();
@@ -312,7 +377,7 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         Assert.False(gpuBackend.CanRender(Negative(hdr), s));
 
         var look = Profile(withCurve: true);
-        look.LookTable = new HueSatMap(2, 2, 1, new float[12]);
+        look.LookTable = new HueSatMap(2, 2, 1, new float[12]) { ValueEncoding = ProfileTableEncoding.Srgb };
         Assert.False(gpuBackend.CanRender(Negative(look), s));
 
         Assert.True(new CpuRenderBackend().CanRender(Negative(hdr), s));

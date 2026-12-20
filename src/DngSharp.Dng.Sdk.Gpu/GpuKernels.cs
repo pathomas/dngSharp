@@ -63,6 +63,12 @@ public struct RenderParams
     public int SatDivisions;
     public int ValDivisions;
 
+    /// <summary>Look table (ProfileLookTable): after exposure, before the tone curve (native order). 1 when present.</summary>
+    public int HasLook;
+    public int LookHueDivisions;
+    public int LookSatDivisions;
+    public int LookValDivisions;
+
     /// <summary>Gain table map (ProfileGainTableMap), applied after the HueSatMap and before exposure (native order).</summary>
     public int HasGain;
     public int GainPointsV;
@@ -247,6 +253,7 @@ public static class GpuKernels
         ArrayView<float> rgbSamples, // RGB table samples (normalised), all tables concatenated; length 0 → none
         ArrayView<float> rgbMeta,    // RgbMetaStride floats per table entry (see RgbMeta* offsets)
         ArrayView<float> rgbMasks,   // one RgbWidth x RgbHeight plane per masked entry; length 0 → none
+        ArrayView<float> look,       // look table, 3 floats per entry; length 0 → none
         RenderParams p)
     {
         int row = i / p.CropWidth;
@@ -272,7 +279,7 @@ public static class GpuKernels
 
         // HasHueSatMap = the ProPhoto split is active. HSV only when a table is given.
         if (p.HasHueSatMap != 0 && hsm.Length > 0)
-            ApplyHueSatMap(hsm, p, ref or, ref og, ref ob);
+            ApplyHueSatMap(hsm, p.HueDivisions, p.SatDivisions, p.ValDivisions, ref or, ref og, ref ob);
 
         // Gain table map: after the HueSatMap, before exposure (native dng_render order; CPU Stage3Renderer.Transform).
         if (p.HasGain != 0 && gain.Length > 0)
@@ -294,6 +301,10 @@ public static class GpuKernels
                 og *= p.ExposureScale;
                 ob *= p.ExposureScale;
             }
+
+            // Look table after exposure and before the tone curve (dng_render.cpp; CPU Stage3Renderer.Transform).
+            if (p.HasLook != 0 && look.Length > 0)
+                ApplyHueSatMap(look, p.LookHueDivisions, p.LookSatDivisions, p.LookValDivisions, ref or, ref og, ref ob);
 
             if (curveIn.Length > 0)
                 RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut, p);
@@ -722,8 +733,8 @@ public static class GpuKernels
         return cout[lo] + t * (cout[hi] - cout[lo]);
     }
 
-    /// <summary>Mirrors <c>HueSatMap.Apply</c> (2.5-D and full 3-D paths).</summary>
-    private static void ApplyHueSatMap(ArrayView<float> tbl, RenderParams p, ref float r, ref float g, ref float b)
+    /// <summary>Mirrors <c>HueSatMap.Apply</c> (2.5-D and full 3-D paths; linear encoding, SDR). Used for the HueSatMap and the look table.</summary>
+    private static void ApplyHueSatMap(ArrayView<float> tbl, int hueDiv, int satDiv, int valDiv, ref float r, ref float g, ref float b)
     {
         float rr = XMath.Max(r, 0f), gg = XMath.Max(g, 0f), bb = XMath.Max(b, 0f);
 
@@ -744,7 +755,6 @@ public static class GpuKernels
             s = 0f;
         }
 
-        int hueDiv = p.HueDivisions, satDiv = p.SatDivisions, valDiv = p.ValDivisions;
         float hScale = hueDiv < 2 ? 0f : hueDiv * (1f / 6f);
         float sScale = satDiv - 1;
         int maxHueIndex0 = hueDiv - 1;

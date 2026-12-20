@@ -32,6 +32,7 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="GainOffsetX">Absolute position of the render window's column 0 in the uncropped frame.</param>
 /// <param name="GainOffsetY">Absolute position of the render window's row 0 in the uncropped frame.</param>
 /// <param name="RgbTables">Masked RGB tables (from <c>MaskedRgbTablesApplier.GpuPlan</c>), applied after the tone curve. Null means none.</param>
+/// <param name="LookTable">Profile look table (linear encoding), applied after exposure and before the tone curve in native SDR order. Null means none.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
@@ -47,7 +48,8 @@ public sealed record GpuRenderParams(
     DngRect? GainFrame = null,
     int GainOffsetX = 0,
     int GainOffsetY = 0,
-    MaskedRgbTablesGpuPlan? RgbTables = null);
+    MaskedRgbTablesGpuPlan? RgbTables = null,
+    HueSatMap? LookTable = null);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -72,7 +74,7 @@ public sealed class GpuRenderPipeline : IDisposable
         ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams> _linearize;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams> _demosaic;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-        ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams> _render;
+        ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams> _render;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams> _toneMap;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams> _gamma;
 
@@ -95,7 +97,7 @@ public sealed class GpuRenderPipeline : IDisposable
             ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams>(GpuKernels.Linearize);
         _demosaic = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams>(GpuKernels.Demosaic);
         _render = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-            ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
+            ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
         _toneMap = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams>(GpuKernels.ToneMap);
         _gamma = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams>(GpuKernels.GammaQuantize);
     }
@@ -477,6 +479,19 @@ public sealed class GpuRenderPipeline : IDisposable
             map.CopyTo(table);
         }
 
+        float[] lookTable = [];
+        if (render.LookTable is { } look)
+        {
+            if (look.ValueEncoding != ProfileTableEncoding.Linear)
+                throw new NotSupportedException("The GPU look table supports linear encoding only.");
+            p.HasLook = 1;
+            p.LookHueDivisions = look.HueDivisions;
+            p.LookSatDivisions = look.SatDivisions;
+            p.LookValDivisions = look.ValDivisions;
+            lookTable = new float[look.EntryCount * 3];
+            look.CopyTo(lookTable);
+        }
+
         // Gain table map: the decoded entries, with the frame and offsets the CPU applier uses.
         float[] gainEntries = [];
         if (render.GainMap is { } gm)
@@ -524,8 +539,9 @@ public sealed class GpuRenderPipeline : IDisposable
         using var rgbSamplesBuf = UploadArray(rgbSamples);
         using var rgbMetaBuf = UploadArray(rgbMeta);
         using var rgbMasksBuf = UploadArray(rgbMasks);
+        using var lookBuf = UploadArray(lookTable);
 
-        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, gainBuf.View, rgbSamplesBuf.View, rgbMetaBuf.View, rgbMasksBuf.View, p);
+        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, gainBuf.View, rgbSamplesBuf.View, rgbMetaBuf.View, rgbMasksBuf.View, lookBuf.View, p);
         _acc.Synchronize();
     }
 
