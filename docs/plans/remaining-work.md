@@ -193,8 +193,12 @@ Corrects the previous note. Native's green is warped too, so "green is unwarped"
 - `ProfileEdits.ApplyGains` normalises the gains to the camera white (exposure-neutral, as a written DNG renders).
 - A copy with an RGB-table, gain-map or HDR profile says DNGVersion 1.7 (before: 1.6 for RGB tables only).
 - Renders of files with dual-illuminant HueSatMaps and AsShotNeutral change (now match native).
+- `DngBackwardVersion.Compute` follows native: it starts at 1.1 and rises only for pixel and opcode encoding
+  (JPEG XL main image 1.7, lossy JPEG 1.4, float / 32-bit integer / transparency 1.4, CFA layout 6+ 1.3, column
+  interleave 1.7.1). The flags for masks, RGB tables, HDR and other DNG 1.5–1.7 features are obsolete and ignored.
+  `DngOpcodeList.MinVersion` no longer has a 1.3 floor.
+- A file with no IFD 0 Orientation but an XMP `tiff:Orientation` now renders turned, as native.
 
-**Open before or after a release** (TODO.md): `dng-backward-version-helper` (decision), `orientation-xmp-fallback`,
-`triple-illuminant-profiles`, `four-colour-gains`, `cct-robertson-low-temp`, `extra-camera-profiles`, synthetic fixtures.
+**Open before or after a release** (TODO.md): `triple-illuminant-profiles`, `four-colour-gains`, `cct-robertson-low-temp`, `extra-camera-profiles`, synthetic fixtures.
 
 Merging, tagging and publishing are the user's actions (`/release <version>`).
