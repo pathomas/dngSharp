@@ -105,6 +105,52 @@ public class RenderExposureTests
         Assert.Equal(0.58, Prepare(CrsXmp("+0.58")).XmpExposure2012!.Value, 12);
     }
 
+    /// <summary>
+    /// Opt-in (not native): a negative exposure as a linear gain before the ramp, so values above white in a float
+    /// (HDR merge) negative come back under it instead of clipping first. The ramp's white becomes 2^-exposure and the
+    /// negative-exposure tone is off.
+    /// </summary>
+    [Theory]
+    [InlineData(-1.0)]
+    [InlineData(-3.27)]
+    public void Scale_before_clipping_moves_the_ramp_white_for_a_negative_exposure(double ev)
+    {
+        var n = Prepare();
+        var native = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev));
+        var scaled = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev, ScaleBeforeClipping: true));
+
+        Assert.False(native.ExposureTone.IsNop);
+        Assert.True(scaled.ExposureTone.IsNop);
+        double white = System.Math.Pow(2.0, -(ev + n.Shared.BaselineExposure));
+        Assert.Equal(1.0 / (white - scaled.Ramp.Black), scaled.Ramp.Slope, 9);
+        Assert.Equal(native.Ramp.Black, scaled.Ramp.Black, 12);
+        Assert.True(scaled.Ramp.Slope < native.Ramp.Slope);
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(0.58)]
+    public void Scale_before_clipping_changes_nothing_without_a_negative_exposure(double ev)
+    {
+        var n = Prepare();
+        var native = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev));
+        var scaled = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: ev, ScaleBeforeClipping: true));
+        Assert.Equal(native.Ramp.Slope, scaled.Ramp.Slope);
+        Assert.Equal(native.ExposureTone.IsNop, scaled.ExposureTone.IsNop);
+    }
+
+    [Fact]
+    public void Scale_before_clipping_keeps_highlights_above_white()
+    {
+        var n = Prepare();
+        var scaled = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: -2.0, ScaleBeforeClipping: true));
+        var native = DngRenderer.BuildInputs(n, new RenderSettings(Exposure: -2.0));
+        // A value at twice the white point: native clips it to the same output as white; the scaled ramp does not.
+        double w = System.Math.Pow(2.0, -n.Shared.BaselineExposure);
+        Assert.Equal(native.Ramp.Evaluate(w), native.Ramp.Evaluate(2 * w), 9);
+        Assert.True(scaled.Ramp.Evaluate(2 * w) > scaled.Ramp.Evaluate(w) + 0.1);
+    }
+
     [Fact]
     public void Cli_takes_an_exposure_or_the_xmp_exposure()
     {
@@ -115,5 +161,7 @@ public class RenderExposureTests
         var fromXmp = Cli.ParseOptions(["-xmp-exposure", "in.dng"]);
         Assert.True(fromXmp.XmpExposure);
         Assert.Equal(0.0, fromXmp.Exposure);
+        Assert.False(fromXmp.ScaleBeforeClipping);
+        Assert.True(Cli.ParseOptions(["-scale-before-clipping", "in.dng"]).ScaleBeforeClipping);
     }
 }

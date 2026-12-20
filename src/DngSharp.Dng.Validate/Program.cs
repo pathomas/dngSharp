@@ -200,6 +200,9 @@ static class Cli
         /// <summary>-xmp-look: apply the file's Lightroom look (crs:Look table and tone curve; not native).</summary>
         public bool XmpLook { get; set; }
 
+        /// <summary>-scale-before-clipping: a negative exposure as a linear gain before the ramp (not native).</summary>
+        public bool ScaleBeforeClipping { get; set; }
+
         /// <summary>Build the <see cref="DngHost"/> that carries these options into the SDK.</summary>
         public DngHost CreateHost() => new() { MaxThreads = Threads };
     }
@@ -227,6 +230,9 @@ static class Cli
                     break;
                 case "-xmp-look":
                     opts.XmpLook = true;
+                    break;
+                case "-scale-before-clipping":
+                    opts.ScaleBeforeClipping = true;
                     break;
                 case "-profile":
                     if (i + 1 >= args.Length)
@@ -419,7 +425,8 @@ static class Cli
             else
                 Console.WriteLine($"  (look \"{look.Name}\": table {(look.Table is not null ? "applied" : look.MissingTableDigest is { } d ? $"{d} not found" : "none")}, curve {(look.ToneCurve is not null ? "applied" : "none")})");
         }
-        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure, Look: look);
+        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure, Look: look,
+            ScaleBeforeClipping: opts.ScaleBeforeClipping);
         if (exposure != 0.0)
             Console.WriteLine($"  (render exposure {exposure:+0.00;-0.00} EV)");
         if (prepared.MaskWarning is { } maskWarning)
