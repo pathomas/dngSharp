@@ -93,61 +93,29 @@ public static class DngCopier
                 throw new ArgumentException($"Camera gain {i} is {g[i]}; gains must be finite and positive.", nameof(g));
     }
 
-    /// <summary>Colour planes of the main image: SamplesPerPixel of the raw IFD (IFD 0 or its first raw SubIFD), else 3.</summary>
-    private static int PlaneCount(DngStream source, TiffIfd ifd0, bool bigEndian)
-    {
-        static int? Samples(DngStream s, TiffIfd ifd, bool be) =>
-            ifd.Find(DngTagCode.SamplesPerPixel) is { } e ? (int)e.GetScalarUInt(be) : null;
+    /// <summary>
+    /// Colour planes, as native sets them: ColorMatrix1's count / 3 (dng_shared.cpp, tcColorMatrix1). Without
+    /// ColorMatrix1 the image is monochrome: one plane.
+    /// </summary>
+    private static int PlaneCount(DngStream source, TiffIfd ifd0, bool bigEndian) =>
+        ifd0.Find(DngTagCode.ColorMatrix1) is { } cm ? (int)System.Math.Max(1, cm.Count / 3) : 1;
 
-        // The raw image is the IFD whose NewSubFileType is 0: IFD 0 itself, or a SubIFD when IFD 0 is a preview.
-        bool ifd0IsRaw = ifd0.Find(DngTagCode.NewSubFileType) is not { } t || t.GetScalarUInt(bigEndian) == 0;
-        if (ifd0IsRaw)
-        {
-            int n0 = Samples(source, ifd0, bigEndian) ?? 3;
-            // A CFA image has one sample per pixel; its colour planes are the CFA's colours.
-            return n0 == 1 ? CfaPlanes(source, ifd0, bigEndian) : n0;
-        }
-        foreach (var sub in ifd0.SubIfds)
-            if (sub.Find(DngTagCode.NewSubFileType) is not { } st || st.GetScalarUInt(bigEndian) == 0)
-            {
-                int n = Samples(source, sub, bigEndian) ?? 3;
-                // A CFA image has one sample per pixel; its colour planes are the CFA's colours.
-                return n == 1 ? CfaPlanes(source, sub, bigEndian) : n;
-            }
-        return 3;
-    }
-
-    private static int CfaPlanes(DngStream source, TiffIfd raw, bool bigEndian)
-    {
-        if (raw.Find(DngTagCode.CFAPlaneColor) is { } e)
-            return (int)e.Count;
-        return 3;
-    }
-
-    /// <summary>The source tag's RATIONAL values, or null when the tag is absent.</summary>
+    /// <summary>
+    /// The source tag's values, or null when the tag is absent or not numeric. Native logs a warning for a
+    /// type other than RATIONAL (<c>CheckTagType</c>) but still reads the values with <c>TagValue_real64</c>,
+    /// so any numeric type is read here too.
+    /// </summary>
     private static double[]? ReadRationals(DngStream source, TiffIfd ifd, DngTagCode tag, bool bigEndian)
     {
-        // Native CheckTagType ignores either tag when it is not RATIONAL; so does this.
-        if (ifd.Find(tag) is not { } e || e.Type != TiffDataType.Rational) return null;
-        var bytes = CameraProfileReader.ReadTagBytes(source, e).Span;
-        int n = checked((int)e.Count);
-        var values = new double[n];
-        for (int i = 0; i < n; i++)
-        {
-            var s = bytes.Slice(i * 8, 8);
-            uint num = bigEndian ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(s) : System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s);
-            uint den = bigEndian ? System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(s[4..]) : System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(s[4..]);
-            values[i] = den == 0 ? 0 : (double)num / den;
-        }
-        return values;
+        if (ifd.Find(tag) is not { } e) return null;
+        return TiffValues.ToReal64(CameraProfileReader.ReadTagBytes(source, e).Span, e.Type, (long)e.Count, bigEndian);
     }
 
-    /// <summary>AnalogBalance and AsShotNeutral divided by the gains (AnalogBalance defaults to all ones).</summary>
     /// <summary>
-    /// AnalogBalance and AsShotNeutral divided by the gains. An AnalogBalance native would not use (absent, not
-    /// RATIONAL, wrong count, or an entry not above 0: native <c>SetAnalogBalance</c> clears it) counts as all
-    /// ones. An AsShotNeutral native would not use (not RATIONAL or wrong count) is not rewritten: the source
-    /// entry is kept, as native ignores it either way.
+    /// AnalogBalance and AsShotNeutral divided by the gains, written as RATIONAL. An AnalogBalance native would
+    /// not use (absent, not numeric, wrong count, or an entry not above 0: native <c>SetAnalogBalance</c> clears
+    /// it) counts as all ones. An AsShotNeutral native would not use (not numeric or wrong count) is not
+    /// rewritten: the source entry is kept, as native ignores it either way.
     /// </summary>
     private static List<TiffEntryToWrite> GainEntries(DngStream source, TiffIfd ifd0, DngVector gains, bool bigEndian)
     {

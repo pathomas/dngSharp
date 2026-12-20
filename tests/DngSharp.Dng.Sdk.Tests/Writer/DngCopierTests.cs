@@ -431,17 +431,28 @@ public class DngCopierTests
     }
 
     [Fact]
-    public void Copy_with_gains_treats_a_non_rational_analog_balance_as_absent()
+    public void Copy_with_gains_reads_tags_of_any_numeric_type_as_native_does()
     {
-        // Native CheckTagType ignores an AnalogBalance that is not RATIONAL.
+        // Native logs a warning for a type other than RATIONAL (CheckTagType) but still reads the values
+        // (ParseVectorTag with TagValue_real64), so a SHORT AnalogBalance and an SRATIONAL neutral are used.
         var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, 3, configureIfd: (ifd, be) =>
         {
             ifd.Entries.Add(ShortArray(DngTagCode.AnalogBalance, [2, 1, 2], be));
-            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, [0.5, 1, 0.6], be));
+            ifd.Entries.Add(TagBuilder.SRationalArray(DngTagCode.AsShotNeutral, [0.5, 1, 0.6], be));
         });
         var copy = CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8));
-        Assert.Equal([0.8, 1.0, 1.25], Rationals(copy, DngTagCode.AnalogBalance)!.Select(v => System.Math.Round(v, 6)));
+        Assert.Equal([1.6, 1.0, 2.5], Rationals(copy, DngTagCode.AnalogBalance)!.Select(v => System.Math.Round(v, 6)));
         Assert.Equal([0.4, 1.0, 0.75], Rationals(copy, DngTagCode.AsShotNeutral)!.Select(v => System.Math.Round(v, 6)));
+    }
+
+    [Fact]
+    public void Copy_with_gains_takes_the_plane_count_from_color_matrix_1()
+    {
+        // Native sets the colour planes from ColorMatrix1's count / 3 (dng_shared.cpp). Without it the image is
+        // monochrome: one plane, so three gains are refused.
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, 3, configureIfd: (ifd, be) =>
+            ifd.Entries.RemoveAll(e => e.Tag == DngTagCode.ColorMatrix1));
+        Assert.Throws<ArgumentException>(() => CopyWithGains(dng, DngVector.Of(1.25, 1, 0.8)));
     }
 
     [Fact]
