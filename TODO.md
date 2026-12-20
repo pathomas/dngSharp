@@ -173,6 +173,9 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `gradient-fixed-filenames-not-a-flake` | Checked: the fixed names in `GradientDngTests` (and the other fixture tests) are written to the git-ignored `tests/testdata/synthetic/` for manual inspection; no test reads them, so no race can fail a test. Left as is; not a flake. |
 | `golden-parallel-exit-111-not-reproduced` | `GoldenParallelPipelineTests` run five times in a row: 3/3 passed each time. The `[ThreadStatic]` patch-list fix (`3760787`) stays. Not reproduced. |
 | `golden-missing-not-listed` | Samples without a golden or source are not listed; `DNG_GOLDEN_REQUIRED=1` lists all and fails them; a clean checkout gets one "(no goldens present)" case (plan Task 1, this commit) |
+| `copier-camera-gains` | `DngCopier.Copy` writes white-balance gains as AnalogBalance and AsShotNeutral divided by the gains (`141fe56`). Review fixes: `ProfileEdits.ApplyGains` is normalised to the camera white, as a written DNG renders (`5d74f36`); tags native ignores are handled as native does, and CFA in IFD 0 counts its colours (`feb1287`). Native check `GoldenCopierGainTests` (`48bf5c4`): sample 04 with gains (1.1, 1, 0.95), mean dE 0.003, p99 0.000, max 1.102; without the gains 6.196. Plan 2026-12-19 Task 1. |
+| `copier-extra-camera-profiles` | The copier failed on any DNG with ExtraCameraProfiles (it read each block as a plain IFD). Each block is now copied verbatim with its pointer relocated, as native's `ParseExtended` lays it out (`d78fca1`). Found while writing Task 1's fixture. |
+| `huesatmap-render-white` | The render blended dual-illuminant HueSatMaps at a fixed 6500 K for every file with AsShotNeutral (`EstimateAsShotKelvin` built a negative with no profiles). It now uses the temperature of the render's white, as native `HueSatMapForWhite` does (`4abdf75`). Samples 12 and 13: mean dE 0.318 → 0.022, p99 0.935 → 0.595. Found in review of `141fe56`. |
 
 ---
 
