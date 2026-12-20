@@ -78,6 +78,52 @@ public class HueSatMapWhiteTests
         return p;
     }
 
+    private static DngCameraProfile Profile(double kelvin1, HueSatMap? map1, double kelvin2, HueSatMap? map2)
+    {
+        var p = new DngCameraProfile { Name = "dual" };
+        p.Illuminants.Add(new CalibrationIlluminant
+        {
+            Kelvin = kelvin1, WhitePoint = XyCoord.StdA, ColorMatrix = DngMatrix.Identity3x3(), HueSatMap = map1,
+        });
+        p.Illuminants.Add(new CalibrationIlluminant
+        {
+            Kelvin = kelvin2, WhitePoint = XyCoord.D65, ColorMatrix = DngMatrix.Identity3x3(), HueSatMap = map2,
+        });
+        return p;
+    }
+
+    // Native HueSatMapForWhite_Dual (dng_camera_profile.cpp): table 1 alone is used at any temperature; a
+    // calibration temperature not above 0 uses table 1; table 2 alone is not used.
+    [Fact]
+    public void Table_1_alone_is_used_above_both_illuminants()
+    {
+        var dng = Fixture([0.6, 1.0, 1.3], null); // a cool white, above 6500 K with identity matrices
+        var (rendered, prepared) = Render(dng, Profile(KelvinA, Map(30f), KelvinD65, null));
+        var white = CameraWhitePoint.NeutralToXy(Profile(KelvinA, null, KelvinD65, null), prepared.Shared, prepared.Shared.AsShotNeutral!);
+        Assert.True(CctRobertson.XyToTemperatureTint(white).Kelvin > KelvinD65);
+
+        var (expected, _) = Render(dng, Profile(KelvinA, Map(30f), KelvinD65, Map(30f)));
+        Assert.True(LargestDifference(rendered, expected) <= 1);
+    }
+
+    [Fact]
+    public void An_unknown_calibration_temperature_uses_table_1()
+    {
+        var dng = Fixture([1.0, 1.0, 0.65], null);
+        var (rendered, _) = Render(dng, Profile(0.0, Map(30f), KelvinD65, Map(0f)));
+        var (expected, _) = Render(dng, Profile(0.0, Map(30f), KelvinD65, Map(30f)));
+        Assert.True(LargestDifference(rendered, expected) <= 1);
+    }
+
+    [Fact]
+    public void Table_2_alone_is_not_used()
+    {
+        var dng = Fixture([1.0, 1.0, 0.65], null);
+        var (rendered, _) = Render(dng, Profile(KelvinA, null, KelvinD65, Map(30f)));
+        var (expected, _) = Render(dng, Profile(KelvinA, null, KelvinD65, null));
+        Assert.True(LargestDifference(rendered, expected) <= 1);
+    }
+
     private static (byte[] Rgb, PreparedNegative Prepared) Render(byte[] dng, DngCameraProfile profile)
     {
         using var stream = DngMemoryStream.Wrap(dng);

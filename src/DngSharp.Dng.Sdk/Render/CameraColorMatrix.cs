@@ -128,6 +128,28 @@ public static class CameraColorMatrix
         ArgumentNullException.ThrowIfNull(profile);
         if (profile.Illuminants.Count == 0) return null;
 
+        // Native HueSatMapForWhite (dng_camera_profile.cpp): no table 1 means no map; table 1 alone is used at
+        // any temperature.
+        var table1 = profile.Illuminants[0].HueSatMap;
+        if (table1 is null) return null;
+        var table2 = profile.Illuminants.Count > 1 ? profile.Illuminants[1].HueSatMap : null;
+        if (table2 is null) return table1;
+
+        if (profile.Illuminants.Count == 2)
+        {
+            // Native HueSatMapForWhite_Dual: a temperature not above 0, or two equal ones, use table 1;
+            // otherwise weight by inverse temperature between the two, in either order.
+            double t1 = profile.Illuminants[0].Kelvin, t2 = profile.Illuminants[1].Kelvin;
+            if (t1 <= 0.0 || t2 <= 0.0 || t1 == t2) return table1;
+            bool reverse = t1 > t2;
+            double tLo = reverse ? t2 : t1, tHi = reverse ? t1 : t2;
+            double g = ColorSpec.InterpolationWeight(asShotKelvin, tLo, tHi); // weight of the lower temperature
+            if (reverse) g = 1.0 - g;
+            return HueSatMap.Interpolate(table1, table2, g);
+        }
+
+        // Three illuminants: native weights all three tables by the white's position (HueSatMapForWhite_Triple);
+        // not ported yet (TODO triple-illuminant-profiles). The two bracketing tables are blended instead.
         Span<double> ccts = stackalloc double[profile.Illuminants.Count];
         for (int i = 0; i < profile.Illuminants.Count; i++)
             ccts[i] = profile.Illuminants[i].Kelvin;
