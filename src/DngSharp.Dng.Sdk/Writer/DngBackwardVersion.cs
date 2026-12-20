@@ -35,10 +35,11 @@ public static class DngBackwardVersion
         if (inputs.UsesFloatPixels || inputs.HasTransparencyMask || inputs.IsCompressed32BitInteger)
             v = Max(v, DngVersion.V1_4_0);
 
-        // A lossy-compressed image or transparency mask, by its compression. A main image compressed with lossy JPEG
-        // is a lossy image too; lossless JPEG XL or deflate raise DNGVersion only.
+        // A lossy-compressed image or transparency mask, by its compression. Native writes a main image as lossy JPEG
+        // or JPEG XL (lossless JPEG XL too) only through its lossy-image slot (dng_image_writer.cpp), so the main
+        // image's compression counts the same way; deflate, lossless JPEG and uncompressed give 1.1.
         if (inputs.LossyCompression is { } lossy) v = Max(v, ForCompression(lossy));
-        if (inputs.Compression == Compression.LossyJpeg) v = Max(v, ForCompression(Compression.LossyJpeg));
+        v = Max(v, ForCompression(inputs.Compression));
         if (inputs.LossyTransparencyMaskCompression is { } mask) v = Max(v, ForCompression(mask));
 
         // A column interleave factor other than 1 (DNG 1.7.1).
@@ -67,7 +68,7 @@ public sealed class DngBackwardVersionInputs
     private const string RaisesDngVersionOnly =
         "Native raises DNGVersion for this feature, not DNGBackwardVersion; DngBackwardVersion.Compute ignores it.";
 
-    /// <summary>The main image's compression. Only lossy JPEG raises the backward version (as a lossy image).</summary>
+    /// <summary>The main image's compression. Lossy JPEG (1.4) and JPEG XL (1.7) raise the backward version.</summary>
     public Compression Compression { get; set; } = Compression.Uncompressed;
 
     /// <summary>Floating-point pixel data.</summary>
@@ -76,7 +77,7 @@ public sealed class DngBackwardVersionInputs
     /// <summary>Opcode lists whose non-optional opcodes need DNG 1.3 (the original opcodes).</summary>
     public bool HasOpcodes { get; set; }
 
-    /// <summary>The highest <c>MinVersion (false)</c> of OpcodeList1-3, when any list is present.</summary>
+    /// <summary>The highest <c>MinVersion (false)</c> of OpcodeList1-3 (none when every opcode is optional).</summary>
     public DngVersion? OpcodeMinVersion { get; set; }
 
     /// <summary>The CFALayout tag value (1 = rectangular).</summary>
@@ -94,7 +95,7 @@ public sealed class DngBackwardVersionInputs
     /// <summary>The compression of a lossy-compressed transparency mask, when the file has one.</summary>
     public Compression? LossyTransparencyMaskCompression { get; set; }
 
-    /// <summary>A column interleave factor other than 1.</summary>
+    /// <summary>A column interleave factor other than 1 on the (lossy) image. A row interleave factor does not count.</summary>
     public bool RequiresColumnInterleaveFactor { get; set; }
 
     [Obsolete(RaisesDngVersionOnly)] public bool IsProxy { get; set; }
@@ -117,7 +118,9 @@ public sealed class DngBackwardVersionInputs
         new()
         {
             Compression = compression,
-            UsesFloatPixels = pixelType.IsFloat(),
-            RequiresColumnInterleaveFactor = mosaic?.RequiresDng171 == true,
+            // Native isFloatingPoint: ttFloat or ttHalfFloat; isCompressed32BitInteger: ttLong written compressed.
+            UsesFloatPixels = pixelType is PixelType.Float32 or PixelType.Float16,
+            IsCompressed32BitInteger = pixelType == PixelType.UInt32 && compression != Compression.Uncompressed,
+            RequiresColumnInterleaveFactor = mosaic?.ColumnInterleaveFactor > 1,
         };
 }

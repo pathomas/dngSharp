@@ -55,22 +55,42 @@ public class DngBackwardVersionTests
             DngBackwardVersion.Compute(new DngBackwardVersionInputs { LossyTransparencyMaskCompression = c }));
     }
 
-    [Fact]
-    public void A_main_image_compression_does_not_raise_it_unless_lossy()
+    [Theory]
+    [InlineData(Compression.Jxl, 1, 7)]         // native writes JPEG XL only through the lossy-image slot, lossless too
+    [InlineData(Compression.LossyJpeg, 1, 4)]
+    [InlineData(Compression.Deflate, 1, 1)]
+    [InlineData(Compression.Jpeg, 1, 1)]
+    [InlineData(Compression.Uncompressed, 1, 1)]
+    public void The_main_image_compression_raises_it_as_native(Compression c, byte major, byte minor)
     {
-        // Lossless JPEG XL or deflate raises DNGVersion in native, not DNGBackwardVersion; lossy JPEG is a lossy image.
-        Assert.Equal(V1_1, DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = Compression.Jxl }));
-        Assert.Equal(V1_1, DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = Compression.Deflate }));
-        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = Compression.LossyJpeg }));
+        Assert.Equal(new DngVersion(major, minor, 0, 0),
+            DngBackwardVersion.Compute(new DngBackwardVersionInputs { Compression = c }));
     }
 
     [Fact]
-    public void Column_interleave_factor_raises_it_to_1_7_1()
+    public void Only_a_column_interleave_raises_it_to_1_7_1()
     {
-        var inputs = DngBackwardVersionInputs.FromMosaicAndPixel(
-            new MosaicInfo { ColumnInterleaveFactor = 2 },
-            PixelType.UInt16, Compression.Uncompressed);
-        Assert.Equal(DngVersion.V1_7_1, DngBackwardVersion.Compute(inputs));
+        // Native raises to 1.7.1 for the lossy image's column interleave factor; a row interleave never raises it.
+        var column = DngBackwardVersionInputs.FromMosaicAndPixel(new MosaicInfo { ColumnInterleaveFactor = 2 }, PixelType.UInt16, Compression.Jxl);
+        var row = DngBackwardVersionInputs.FromMosaicAndPixel(new MosaicInfo { RowInterleaveFactor = 2 }, PixelType.UInt16, Compression.Jpeg);
+        Assert.Equal(DngVersion.V1_7_1, DngBackwardVersion.Compute(column));
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(row));
+    }
+
+    [Fact]
+    public void FromMosaicAndPixel_sets_compressed_32_bit_integers_and_native_float_types()
+    {
+        // Native: isCompressed32BitInteger is ttLong written compressed; floating point is ttFloat or ttHalfFloat.
+        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.UInt32, Compression.Deflate)));
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.UInt32, Compression.Uncompressed)));
+        Assert.Equal(DngVersion.V1_4_0, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.Float16, Compression.Deflate)));
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(DngBackwardVersionInputs.FromMosaicAndPixel(null, PixelType.Float64, Compression.Uncompressed)));
+    }
+
+    [Fact]
+    public void An_opcode_list_of_only_optional_opcodes_does_not_raise_it()
+    {
+        Assert.Equal(V1_1, DngBackwardVersion.Compute(new DngBackwardVersionInputs { OpcodeMinVersion = new DngVersion(0, 0, 0, 0) }));
     }
 
 #pragma warning disable CS0618 // the obsolete flags are what this test is about

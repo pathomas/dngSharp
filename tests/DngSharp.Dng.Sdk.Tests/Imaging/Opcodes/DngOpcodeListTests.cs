@@ -64,6 +64,19 @@ public class DngOpcodeListTests
     }
 
     [Fact]
+    public void MinVersion_of_only_optional_opcodes_is_none()
+    {
+        // Native dng_opcode_list::MinVersion starts at dngVersion_None: a list whose opcodes a reader may all skip
+        // needs no reader version (dng_opcode_list.cpp). There is no 1.3 floor.
+        var raw = BuildList((OpcodeId.GainMap, DngVersion.V1_7_0, OpcodeFlags.Optional, []));
+        using var s = DngMemoryStream.WrapNoCopy(raw, bigEndian: false);
+        var list = DngOpcodeList.Parse(s, stage: 1, byteCount: raw.Length, streamOffset: 0);
+
+        Assert.Equal(new DngVersion(0, 0, 0, 0), list.MinVersion(includeOptional: false));
+        Assert.Equal(DngVersion.V1_7_0, list.MinVersion(includeOptional: true));
+    }
+
+    [Fact]
     public void Truncated_body_throws_bad_format()
     {
         // Manually craft a list claiming a 100-byte body when only 4 bytes follow.
