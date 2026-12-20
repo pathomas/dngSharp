@@ -27,6 +27,17 @@
   are skipped and reported in `SkippedMasks`. Native resamples them to the Stage 3 bounds with
   `dng_host::ResampleImage` (bicubic, `dng_resample.cpp` fixed-point path) in
   `ResizeSemanticMasksToMatchStage3`. Port that, then add the half-resolution test.
+- `orientation-xmp-fallback` — The render reads Orientation from IFD 0 only. Native falls back to the
+  embedded XMP `tiff:Orientation` when IFD 0 has no value of 1–8 (`dng_xmp::SyncOrientation`, via
+  `SynchronizeMetadata` in dng_validate.cpp). A file with only an XMP orientation renders unturned.
+  Found in review of `4a5b09e`.
+- `triple-illuminant-profiles` — CalibrationIlluminant3, ColorMatrix3 and ProfileHueSatMapData3 are not
+  read, so a DNG 1.6 triple-illuminant profile renders as dual. `ResolveHueSatMap` blends the two
+  bracketing tables; native weights all three by the white's position (`HueSatMapForWhite_Triple`,
+  `CalculateTripleIlluminantWeights`). Found in review of `4abdf75`.
+- `four-colour-gains` **[low priority]** — `ProfileEdits.ApplyGains` scales planes 0–2 only, and with a
+  ReductionMatrix the copier's AnalogBalance division is not the same as the in-memory gains. The managed
+  render is 3-channel today. Found in review of `5d74f36`.
 - `cct-robertson-low-temp` **[low priority]** — `CctRobertson`'s extended low-temperature path
   is not ported. Native has it off by default. Decided 2026-12-18: add later, not now.
 
@@ -175,6 +186,8 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `golden-missing-not-listed` | Samples without a golden or source are not listed; `DNG_GOLDEN_REQUIRED=1` lists all and fails them; a clean checkout gets one "(no goldens present)" case (plan Task 1, this commit) |
 | `copier-camera-gains` | `DngCopier.Copy` writes white-balance gains as AnalogBalance and AsShotNeutral divided by the gains (`141fe56`). Review fixes: `ProfileEdits.ApplyGains` is normalised to the camera white, as a written DNG renders (`5d74f36`); tags native ignores are handled as native does, and CFA in IFD 0 counts its colours (`feb1287`). Native check `GoldenCopierGainTests` (`48bf5c4`): sample 04 with gains (1.1, 1, 0.95), mean dE 0.003, p99 0.000, max 1.102; without the gains 6.196. Plan 2026-12-19 Task 1. |
 | `copier-extra-camera-profiles` | The copier failed on any DNG with ExtraCameraProfiles (it read each block as a plain IFD). Each block is now copied verbatim with its pointer relocated, as native's `ParseExtended` lays it out (`d78fca1`). Found while writing Task 1's fixture. |
+| `orientation-parity` | The CLI turns its outputs upright and writes no Orientation tag, as native `dng_validate` does (`finalImage->Rotate`); `DngRenderer.RenderRgb8` stays in stored order (plan D1). `OrientedImage.Rotate` ports `dng_simple_image::Rotate` (`4a5b09e`). Native check over eight fixtures (`tests/golden/21_orientation_1..8`): mean dE 0.009, p99 0.265, sizes swapped for 5–8 as native. Review fix: `-webp -hdr` passed planar data as interleaved and was scrambled at any orientation (`ca40bcd`). Plan 2026-12-19 Task 2. |
+| `white-balance-review-fixes` | Review of the copier gain work: native reads AnalogBalance, AsShotNeutral and AsShotWhiteXY of any numeric type, clears a non-positive AnalogBalance and prefers the neutral over AsShotWhiteXY; the copier (`f14cf7c`) and the reader (`9f6ba85`) now do the same, with `TiffValues.ToReal64` porting `TagValue_real64`. Copier plane count from ColorMatrix1 (`f14cf7c`). HueSatMap edge cases follow native `HueSatMapForWhite_Dual` (`07ee63e`). Benchmarks use the render's HueSatMap temperature (`53a6cc8`). The copier-gain golden now checks the copier still writes the captured file and pins mean 0.1 / p99 0.5; without the exposure factor it fails at 1.131 (`06e0361`). |
 | `huesatmap-render-white` | The render blended dual-illuminant HueSatMaps at a fixed 6500 K for every file with AsShotNeutral (`EstimateAsShotKelvin` built a negative with no profiles). It now uses the temperature of the render's white, as native `HueSatMapForWhite` does (`4abdf75`). Samples 12 and 13: mean dE 0.318 → 0.022, p99 0.935 → 0.595. Found in review of `141fe56`. |
 
 ---
