@@ -86,7 +86,7 @@ public class GpuPipelineBenchmarks
         _exposure = r.Shared.BaselineExposure;
         _toneCurve = r.CameraProfile?.ToneCurve;
         if (r.CameraProfile is { Illuminants.Count: > 0 } profile)
-            _hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.ResolveHueSatKelvin(profile, r.Shared));
+            _hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.ResolveHueSatKelvin(profile, r.Shared), Stage3Renderer.ResolveWhiteXy(profile, r.Shared));
         _gpuParams = new GpuRenderParams(_camToXyz, _exposure, HueSatMap: _hueSat, ToneCurve: _toneCurve);
 
         var backend = Environment.GetEnvironmentVariable("DNGSHARP_GPU_BACKEND")?.ToLowerInvariant() switch

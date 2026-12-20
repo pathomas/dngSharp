@@ -25,6 +25,7 @@ bool goldenOutOfGamut = false;
 bool goldenRgbTables = false;
 bool goldenCopierGains = false;
 bool goldenOrientation = false;
+bool goldenTriple = false;
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -50,6 +51,9 @@ for (int i = 0; i < args.Length; i++)
             break;
         case "--golden-orientation":
             goldenOrientation = true;
+            break;
+        case "--golden-triple":
+            goldenTriple = true;
             break;
         case "--size":
             while (i + 1 < args.Length && int.TryParse(args[i + 1], out int size))
@@ -77,6 +81,12 @@ if (goldenOpcodes)
 if (goldenOutOfGamut)
 {
     WriteGoldenOutOfGamutFixture();
+    return 0;
+}
+
+if (goldenTriple)
+{
+    WriteGoldenTripleIlluminantFixture();
     return 0;
 }
 
@@ -237,6 +247,59 @@ static void WriteGoldenOutOfGamutFixture()
         }
 
     byte[] dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, width, height, planes: 3, bigEndian: false);
+    string dngPath = Path.Combine(dir, "sample.dng");
+    File.WriteAllBytes(dngPath, dng);
+    Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
+}
+
+// ── Golden triple-illuminant fixture (--golden-triple) ──────────────────
+//
+// A 96x64 LinearRaw DNG 1.6 with a triple-illuminant profile (A, D65, D50), three different colour matrices and
+// three different HueSatMaps, and an AsShotNeutral that lands between the illuminants, so all three weights matter
+// (native IlluminantModel 3, CalculateTripleIlluminantWeights, HueSatMapForWhite_Triple). Written to
+// tests/golden/24_synthetic_triple_illuminant/sample.dng; capture native with
+//   dng_validate -tif <folder>\rendered.tif <folder>\sample.dng
+static void WriteGoldenTripleIlluminantFixture()
+{
+    string repoRoot = FindRepoRoot();
+    string dir = Path.Combine(repoRoot, "tests", "golden", "24_synthetic_triple_illuminant");
+    Directory.CreateDirectory(dir);
+
+    const int width = 96, height = 64;
+    var pixels = new ushort[width * height * 3];
+    for (int y = 0; y < height; y++)
+        for (int x = 0; x < width; x++)
+        {
+            int i = (y * width + x) * 3;
+            double t = 2 * Math.PI * x / width, v = 0.15 + 0.5 * y / height;
+            pixels[i] = (ushort)(65535 * v * (0.6 + 0.4 * Math.Cos(t)));
+            pixels[i + 1] = (ushort)(65535 * v * (0.6 + 0.4 * Math.Cos(t - 2.1)));
+            pixels[i + 2] = (ushort)(65535 * v * (0.6 + 0.4 * Math.Cos(t + 2.1)));
+        }
+
+    DngSharp.Dng.Sdk.Render.HueSatMap Map(float hue, float sat)
+    {
+        var data = new float[6 * 4 * 1 * 3];
+        for (int i = 0; i < data.Length; i += 3) { data[i] = hue; data[i + 1] = sat; data[i + 2] = 1f; }
+        return new DngSharp.Dng.Sdk.Render.HueSatMap(6, 4, 1, data);
+    }
+
+    var profile = new DngCameraProfile { Name = "Triple" };
+    profile.Illuminants.Add(new CalibrationIlluminant { Kelvin = 2850, WhitePoint = DngSharp.Dng.Sdk.Color.XyCoord.StdA,
+        ColorMatrix = DngSharp.Dng.Sdk.Math.DngMatrix.Matrix3x3(1.2, -0.1, -0.05, -0.2, 1.1, 0.1, 0.0, 0.1, 0.7), HueSatMap = Map(20f, 1.1f) });
+    profile.Illuminants.Add(new CalibrationIlluminant { Kelvin = 6500, WhitePoint = DngSharp.Dng.Sdk.Color.XyCoord.D65,
+        ColorMatrix = DngSharp.Dng.Sdk.Math.DngMatrix.Matrix3x3(0.8, 0.05, 0.0, -0.1, 1.0, 0.1, 0.05, -0.1, 1.3), HueSatMap = Map(-15f, 0.9f) });
+    profile.Illuminants.Add(new CalibrationIlluminant { Kelvin = 5000, WhitePoint = DngSharp.Dng.Sdk.Color.XyCoord.D50,
+        ColorMatrix = DngSharp.Dng.Sdk.Math.DngMatrix.Matrix3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0), HueSatMap = Map(5f, 1.0f) });
+
+    byte[] dng = SyntheticDngBuilder.BuildLinearRawDng(pixels, width, height, planes: 3, bigEndian: false,
+        dngVersion: [1, 6, 0, 0],
+        configureIfd: (ifd, be) =>
+        {
+            ifd.Entries.RemoveAll(e => e.Tag is DngTagCode.ColorMatrix1 or DngTagCode.CalibrationIlluminant1);
+            ifd.Entries.AddRange(CameraProfileWriter.BuildEntries(profile, be));
+            ifd.Entries.Add(TagBuilder.URationalArray(DngTagCode.AsShotNeutral, [0.9, 1.0, 0.8], be));
+        });
     string dngPath = Path.Combine(dir, "sample.dng");
     File.WriteAllBytes(dngPath, dng);
     Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");

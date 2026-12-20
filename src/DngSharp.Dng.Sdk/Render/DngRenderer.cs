@@ -293,7 +293,7 @@ public static class DngRenderer
         {
             // Native blends the HueSatMap at the temperature of the render's white (HueSatMapForWhite with
             // spec->WhiteXY (), dng_render.cpp), not at a separately estimated as-shot temperature.
-            hueSatMap = CameraColorMatrix.ResolveHueSatMap(p, Stage3Renderer.ResolveHueSatKelvin(p, n.Shared));
+            hueSatMap = CameraColorMatrix.ResolveHueSatMap(p, Stage3Renderer.ResolveHueSatKelvin(p, n.Shared), Stage3Renderer.ResolveWhiteXy(p, n.Shared));
         }
 
         // Native supportOverrange: an HDR profile keeps values above 1 through the ramp and tone.

@@ -183,6 +183,15 @@ public static class DngCopier
         return r;
     }
 
+    /// <summary>
+    /// Native <c>IlluminantModel () == 3</c> (Uses_1_6_Features): illuminants 2 and 3 known (Kelvin above 0) and each
+    /// with a ColorMatrix. The profile writer writes all three.
+    /// </summary>
+    private static bool UsesTripleIlluminantModel(DngCameraProfile profile) =>
+        profile.Illuminants.Count >= 3
+        && profile.Illuminants[1] is { Kelvin: > 0, ColorMatrix: not null }
+        && profile.Illuminants[2] is { Kelvin: > 0, ColorMatrix: not null };
+
     /// <summary>The profile writer emits a gain map for this profile (ProfileGainTableMap2; not a legacy one).</summary>
     private static bool WritesGainMap(DngCameraProfile profile) =>
         profile.GainMap is not null && profile.GainTableSource != GainTableSource.RawIfdLegacy;
@@ -200,18 +209,19 @@ public static class DngCopier
 
     /// <summary>
     /// The DNGVersion the written profile needs, as native's DNG writer raises it (dng_image_writer.cpp
-    /// WriteDNGWithMetadata): 1.7 when the profile written uses 1.7 features
-    /// (<c>dng_camera_profile::Uses_1_7_Features</c>: a gain table map, RGB tables, or an HDR dynamic range),
-    /// else null. Only what <see cref="CameraProfileWriter"/> writes counts: a legacy (Raw IFD) gain map is not
-    /// written, and neither is a third illuminant, so native's 1.6 rule for a triple-illuminant model
-    /// (<c>Uses_1_6_Features</c>) cannot apply yet (TODO triple-illuminant-profiles). Custom illuminant data
-    /// (<c>Requires_1_6_Reader</c>) is not represented in the managed profile and is not written.
+    /// WriteDNGWithMetadata): 1.7 when the profile uses 1.7 features (<c>dng_camera_profile::Uses_1_7_Features</c>:
+    /// a gain table map, RGB tables, or an HDR dynamic range), else 1.6 when it uses the triple-illuminant model
+    /// (<c>Uses_1_6_Features</c>), else null. Only what <see cref="CameraProfileWriter"/> writes counts: a legacy (Raw
+    /// IFD) gain map is not written. Custom illuminant data (<c>Requires_1_6_Reader</c>) is not represented in the
+    /// managed profile and is not written.
     /// </summary>
     internal static byte[]? RequiredVersion(DngCameraProfile profile)
     {
         if (WritesGainMap(profile) || profile.RgbTables is not null
             || profile.DynamicRange == ProfileDynamicRange.HighDynamicRange)
             return [1, 7, 0, 0];
+        if (UsesTripleIlluminantModel(profile))
+            return [1, 6, 0, 0];
         return null;
     }
 

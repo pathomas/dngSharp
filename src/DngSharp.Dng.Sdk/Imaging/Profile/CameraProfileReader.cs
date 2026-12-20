@@ -175,6 +175,17 @@ public static class CameraProfileReader
             if (hsmDims is { } d2 && ifd.Find(DngTagCode.ProfileHueSatMapData2) is { } hsm2Entry)
                 illum2.HueSatMap = ReadHueSatMap(stream, hsm2Entry, bigEndian, d2, profile.HueSatMapEncoding);
             profile.Illuminants.Add(illum2);
+
+            // Native IlluminantModel is 3 when illuminants 2 and 3 are both known (not lsUnknown) and each has a
+            // ColorMatrix (dng_camera_profile.cpp); only then is illuminant 3 used.
+            bool second = illum2.ColorMatrix is not null && ifd.Find(DngTagCode.CalibrationIlluminant2) is { } c2 && c2.GetScalarUInt(bigEndian) != 0;
+            bool third = ifd.Find(DngTagCode.CalibrationIlluminant3) is { } c3 && c3.GetScalarUInt(bigEndian) != 0;
+            if (second && third && ReadCalibration(stream, ifd, bigEndian, 3) is { ColorMatrix: not null } illum3)
+            {
+                if (hsmDims is { } d3 && ifd.Find(DngTagCode.ProfileHueSatMapData3) is { } hsm3Entry)
+                    illum3.HueSatMap = ReadHueSatMap(stream, hsm3Entry, bigEndian, d3, profile.HueSatMapEncoding);
+                profile.Illuminants.Add(illum3);
+            }
         }
 
         bool hasProfileData = profile.Illuminants.Count > 0
@@ -197,10 +208,12 @@ public static class CameraProfileReader
         bool bigEndian,
         int index)
     {
-        var illuminantTag = index == 1 ? DngTagCode.CalibrationIlluminant1 : DngTagCode.CalibrationIlluminant2;
-        var colorTag = index == 1 ? DngTagCode.ColorMatrix1 : DngTagCode.ColorMatrix2;
-        var forwardTag = index == 1 ? DngTagCode.ForwardMatrix1 : DngTagCode.ForwardMatrix2;
-        var calibrationTag = index == 1 ? DngTagCode.CameraCalibration1 : DngTagCode.CameraCalibration2;
+        var (illuminantTag, colorTag, forwardTag, calibrationTag) = index switch
+        {
+            1 => (DngTagCode.CalibrationIlluminant1, DngTagCode.ColorMatrix1, DngTagCode.ForwardMatrix1, DngTagCode.CameraCalibration1),
+            2 => (DngTagCode.CalibrationIlluminant2, DngTagCode.ColorMatrix2, DngTagCode.ForwardMatrix2, DngTagCode.CameraCalibration2),
+            _ => (DngTagCode.CalibrationIlluminant3, DngTagCode.ColorMatrix3, DngTagCode.ForwardMatrix3, DngTagCode.CameraCalibration3),
+        };
 
         // Native: an absent LightSource is lsUnknown (0 K), not a default temperature.
         uint lightCode = ifd.Find(illuminantTag) is { } illuminantEntry

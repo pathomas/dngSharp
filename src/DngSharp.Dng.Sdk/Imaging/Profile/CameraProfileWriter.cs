@@ -30,19 +30,23 @@ public static class CameraProfileWriter
         if (!string.IsNullOrEmpty(profile.CalibrationSignatureText))
             list.Add(TagBuilder.Ascii(DngTagCode.ProfileCalibrationSignature, profile.CalibrationSignatureText));
 
-        // Up to two calibration illuminants (the reader reads 1 and 2).
-        for (int i = 0; i < profile.Illuminants.Count && i < 2; i++)
+        // Up to three calibration illuminants (DNG 1.6 adds the third).
+        for (int i = 0; i < profile.Illuminants.Count && i < 3; i++)
         {
             var ill = profile.Illuminants[i];
-            bool first = i == 0;
-            list.Add(TagBuilder.UInt16(first ? DngTagCode.CalibrationIlluminant1 : DngTagCode.CalibrationIlluminant2,
-                ExifLightSourceFromKelvin(ill.Kelvin), bigEndian));
+            var (lightTag, cmTag, fmTag, ccTag) = i switch
+            {
+                0 => (DngTagCode.CalibrationIlluminant1, DngTagCode.ColorMatrix1, DngTagCode.ForwardMatrix1, DngTagCode.CameraCalibration1),
+                1 => (DngTagCode.CalibrationIlluminant2, DngTagCode.ColorMatrix2, DngTagCode.ForwardMatrix2, DngTagCode.CameraCalibration2),
+                _ => (DngTagCode.CalibrationIlluminant3, DngTagCode.ColorMatrix3, DngTagCode.ForwardMatrix3, DngTagCode.CameraCalibration3),
+            };
+            list.Add(TagBuilder.UInt16(lightTag, ExifLightSourceFromKelvin(ill.Kelvin), bigEndian));
             if (ill.ColorMatrix is { } cm)
-                list.Add(Matrix(first ? DngTagCode.ColorMatrix1 : DngTagCode.ColorMatrix2, cm, bigEndian));
+                list.Add(Matrix(cmTag, cm, bigEndian));
             if (ill.ForwardMatrix is { } fm)
-                list.Add(Matrix(first ? DngTagCode.ForwardMatrix1 : DngTagCode.ForwardMatrix2, fm, bigEndian));
+                list.Add(Matrix(fmTag, fm, bigEndian));
             if (ill.CameraCalibration is { } cc)
-                list.Add(Matrix(first ? DngTagCode.CameraCalibration1 : DngTagCode.CameraCalibration2, cc, bigEndian));
+                list.Add(Matrix(ccTag, cc, bigEndian));
         }
 
         // Hue/sat tables. One set of dims is shared by both illuminants' data tags.
@@ -54,6 +58,9 @@ public static class CameraProfileWriter
             if (profile.Illuminants.Count > 1 && profile.Illuminants[1].HueSatMap is { } hsm2
                 && SameDims(hsm, hsm2))
                 list.Add(TableData(DngTagCode.ProfileHueSatMapData2, hsm2, bigEndian));
+            if (profile.Illuminants.Count > 2 && profile.Illuminants[2].HueSatMap is { } hsm3
+                && SameDims(hsm, hsm3))
+                list.Add(TableData(DngTagCode.ProfileHueSatMapData3, hsm3, bigEndian));
         }
         if (profile.HueSatMapEncoding != ProfileTableEncoding.Linear && hsm is not null)
             list.Add(TagBuilder.UInt32(DngTagCode.ProfileHueSatMapEncoding, (uint)profile.HueSatMapEncoding, bigEndian));
@@ -136,17 +143,23 @@ public static class CameraProfileWriter
     /// Nearest EXIF light-source code for a CCT. The reader maps the code back to a
     /// standard CCT, so a non-standard kelvin is approximated.
     /// </summary>
+    /// <summary>
+    /// The EXIF light source whose native temperature (<see cref="Color.NativeIlluminants"/>, as native reads the code
+    /// back) is nearest <paramref name="kelvin"/>; 0 (unknown) only for a temperature not above 0. Standard illuminants
+    /// come first, so a tie picks A, D65, D50, D55 or D75 before a fluorescent or weather code.
+    /// </summary>
     private static ushort ExifLightSourceFromKelvin(double kelvin)
     {
         if (kelvin <= 0) return 0;
-        (ushort Code, double K)[] table =
-        [
-            (0, 5000), (1, 5500), (2, 4000), (3, 2850), (17, 2856), (18, 5503),
-            (19, 6774), (21, 6504), (22, 7504), (23, 5003), (24, 3200),
-        ];
-        var best = table[0];
-        foreach (var entry in table)
-            if (System.Math.Abs(entry.K - kelvin) < System.Math.Abs(best.K - kelvin)) best = entry;
-        return best.Code;
+        ushort[] codes = [17, 21, 23, 20, 22, 24, 2, 12, 13, 15, 16];
+        ushort best = codes[0];
+        double bestDistance = double.MaxValue;
+        foreach (var code in codes)
+        {
+            Color.NativeIlluminants.TryGet(code, out double k, out _);
+            double d = System.Math.Abs(k - kelvin);
+            if (d < bestDistance) (best, bestDistance) = (code, d);
+        }
+        return best;
     }
 }

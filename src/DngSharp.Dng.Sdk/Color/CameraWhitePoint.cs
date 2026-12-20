@@ -197,6 +197,17 @@ public static class CameraWhitePoint
     /// Native <c>CalculateTripleIlluminantWeights</c>: squared distances in (tint/200, 1500/T) space,
     /// inverse-distance normalised, smoothed, small weights suppressed, renormalised.
     /// </summary>
+    /// <summary>
+    /// Native <c>CalculateTripleIlluminantWeights</c> for three calibration illuminants, in the order given: the
+    /// weights native uses for the colour matrices and for <c>HueSatMapForWhite_Triple</c>.
+    /// </summary>
+    public static (double W1, double W2, double W3) TripleIlluminantWeights(
+        XyCoord white, CalibrationIlluminant first, CalibrationIlluminant second, CalibrationIlluminant third)
+    {
+        var w = TripleWeights(white, [first, second, third]);
+        return (w[0], w[1], w[2]);
+    }
+
     private static double[] TripleWeights(XyCoord white, List<CalibrationIlluminant> illuminants)
     {
         var (pt, pt1, pt2, pt3) = (

@@ -86,6 +86,51 @@ public sealed class HueSatMap
     /// </summary>
     public static HueSatMap Interpolate(HueSatMap map1, HueSatMap map2, double weight1)
     {
+        return InterpolateTwo(map1, map2, weight1);
+    }
+
+    /// <summary>
+    /// Native <c>dng_hue_sat_map::Interpolate</c> with three maps (dng_hue_sat_map.cpp): a map whose weight is at least
+    /// 1 is returned as it is; otherwise each entry is <c>w1 * m1 + w2 * m2 + w3 * m3</c> in real32, with
+    /// <c>w3 = 1 - (w1 + w2)</c>. The maps must have the same divisions and value encoding.
+    /// </summary>
+    public static HueSatMap Interpolate(HueSatMap map1, HueSatMap map2, HueSatMap map3, double weight1, double weight2)
+    {
+        ArgumentNullException.ThrowIfNull(map1);
+        ArgumentNullException.ThrowIfNull(map2);
+        ArgumentNullException.ThrowIfNull(map3);
+        if (weight1 >= 1.0) return map1;
+        if (weight2 >= 1.0) return map2;
+        if (1.0 - (weight1 + weight2) >= 1.0) return map3;
+        if (weight1 < 0.0 || weight2 < 0.0 || 1.0 - (weight1 + weight2) < 0.0)
+            throw new ArgumentException("HueSatMap weights must not be negative.");
+        if (map1.HueDivisions != map2.HueDivisions || map1.HueDivisions != map3.HueDivisions
+            || map1.SatDivisions != map2.SatDivisions || map1.SatDivisions != map3.SatDivisions
+            || map1.ValDivisions != map2.ValDivisions || map1.ValDivisions != map3.ValDivisions)
+            throw new ArgumentException("HueSatMaps have different sizes.");
+        if (map1.ValueEncoding != map2.ValueEncoding || map1.ValueEncoding != map3.ValueEncoding)
+            throw new ArgumentException("Cannot interpolate HueSatMaps with different value encodings.");
+
+        float w1 = (float)weight1, w2 = (float)weight2, w3 = 1.0f - (w1 + w2);
+        var blended = new HsbModify[map1._deltas.Length];
+        for (int i = 0; i < blended.Length; i++)
+        {
+            var a = map1._deltas[i];
+            var b = map2._deltas[i];
+            var c = map3._deltas[i];
+            blended[i] = new HsbModify(
+                w1 * a.HueShift + w2 * b.HueShift + w3 * c.HueShift,
+                w1 * a.SatScale + w2 * b.SatScale + w3 * c.SatScale,
+                w1 * a.ValScale + w2 * b.ValScale + w3 * c.ValScale);
+        }
+        return new HueSatMap(map1.HueDivisions, map1.SatDivisions, map1.ValDivisions, blended)
+        {
+            ValueEncoding = map1.ValueEncoding,
+        };
+    }
+
+    private static HueSatMap InterpolateTwo(HueSatMap map1, HueSatMap map2, double weight1)
+    {
         ArgumentNullException.ThrowIfNull(map1);
         ArgumentNullException.ThrowIfNull(map2);
 

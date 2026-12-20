@@ -123,7 +123,7 @@ public static class CameraColorMatrix
     /// <c>null</c> when the profile has no <c>ProfileHueSatMapData</c> tables
     /// (most third-party/legacy profiles).
     /// </summary>
-    public static HueSatMap? ResolveHueSatMap(DngCameraProfile profile, double asShotKelvin)
+    public static HueSatMap? ResolveHueSatMap(DngCameraProfile profile, double asShotKelvin, XyCoord? white = null)
     {
         ArgumentNullException.ThrowIfNull(profile);
         if (profile.Illuminants.Count == 0) return null;
@@ -135,33 +135,26 @@ public static class CameraColorMatrix
         var table2 = profile.Illuminants.Count > 1 ? profile.Illuminants[1].HueSatMap : null;
         if (table2 is null) return table1;
 
-        if (profile.Illuminants.Count == 2)
+        // Native HueSatMapForWhite_Triple: with the triple-illuminant model (illuminants 2 and 3 known, each with a
+        // ColorMatrix) all three tables are weighted by the white's position (CalculateTripleIlluminantWeights).
+        // Native requires the third table then; without it, or without the white, the dual rule below applies.
+        if (profile.Illuminants.Count >= 3
+            && profile.Illuminants[1] is { Kelvin: > 0, ColorMatrix: not null }
+            && profile.Illuminants[2] is { Kelvin: > 0, ColorMatrix: not null, HueSatMap: { } table3 }
+            && white is { } w)
         {
-            // Native HueSatMapForWhite_Dual: a temperature not above 0, or two equal ones, use table 1;
-            // otherwise weight by inverse temperature between the two, in either order.
-            double t1 = profile.Illuminants[0].Kelvin, t2 = profile.Illuminants[1].Kelvin;
-            if (t1 <= 0.0 || t2 <= 0.0 || t1 == t2) return table1;
-            bool reverse = t1 > t2;
-            double tLo = reverse ? t2 : t1, tHi = reverse ? t1 : t2;
-            double g = ColorSpec.InterpolationWeight(asShotKelvin, tLo, tHi); // weight of the lower temperature
-            if (reverse) g = 1.0 - g;
-            return HueSatMap.Interpolate(table1, table2, g);
+            var (w1, w2, _) = CameraWhitePoint.TripleIlluminantWeights(w, profile.Illuminants[0], profile.Illuminants[1], profile.Illuminants[2]);
+            return HueSatMap.Interpolate(table1, table2, table3, w1, w2);
         }
 
-        // Three illuminants: native weights all three tables by the white's position (HueSatMapForWhite_Triple);
-        // not ported yet (TODO triple-illuminant-profiles). The two bracketing tables are blended instead.
-        Span<double> ccts = stackalloc double[profile.Illuminants.Count];
-        for (int i = 0; i < profile.Illuminants.Count; i++)
-            ccts[i] = profile.Illuminants[i].Kelvin;
-
-        var (loIdx, hiIdx) = ColorSpec.PickIlluminants(asShotKelvin, ccts);
-        var lo = profile.Illuminants[loIdx];
-        var hi = profile.Illuminants[hiIdx];
-
-        if (lo.HueSatMap is null) return hi.HueSatMap; // Single-illuminant profile, or lo lacks a table.
-        if (loIdx == hiIdx || hi.HueSatMap is null) return lo.HueSatMap;
-
-        double w = ColorSpec.InterpolationWeight(asShotKelvin, lo.Kelvin, hi.Kelvin);
-        return HueSatMap.Interpolate(lo.HueSatMap, hi.HueSatMap, w);
+        // Native HueSatMapForWhite_Dual: a temperature not above 0, or two equal ones, use table 1; otherwise weight
+        // by inverse temperature between the two, in either order.
+        double t1 = profile.Illuminants[0].Kelvin, t2 = profile.Illuminants[1].Kelvin;
+        if (t1 <= 0.0 || t2 <= 0.0 || t1 == t2) return table1;
+        bool reverse = t1 > t2;
+        double tLo = reverse ? t2 : t1, tHi = reverse ? t1 : t2;
+        double g = ColorSpec.InterpolationWeight(asShotKelvin, tLo, tHi); // weight of the lower temperature
+        if (reverse) g = 1.0 - g;
+        return HueSatMap.Interpolate(table1, table2, g);
     }
 }

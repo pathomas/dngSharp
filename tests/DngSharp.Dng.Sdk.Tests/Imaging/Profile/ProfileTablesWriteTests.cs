@@ -211,11 +211,10 @@ public class ProfileTablesWriteTests
     }
 
     [Fact]
-    public void Copy_with_three_illuminants_keeps_the_version_while_only_two_are_written()
+    public void Copy_with_a_triple_illuminant_profile_raises_to_1_6()
     {
-        // CameraProfileWriter writes illuminants 1 and 2 only (TODO triple-illuminant-profiles), so the copy is
-        // not a triple-illuminant file and native would not raise its version for it.
-        Assert.Equal(new byte[] { 1, 4, 0, 0 }, VersionOf(Copy(SyntheticDngBuilder.BuildGradientLeftToRightDng(16, 16), PlainProfile(3))));
+        // The writer writes all three illuminants, so the copy uses the triple-illuminant model (Uses_1_6_Features).
+        Assert.Equal(new byte[] { 1, 6, 0, 0 }, VersionOf(Copy(SyntheticDngBuilder.BuildGradientLeftToRightDng(16, 16), PlainProfile(3))));
     }
 
     [Fact]
