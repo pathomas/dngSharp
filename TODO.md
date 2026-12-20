@@ -14,7 +14,8 @@
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
 
-- `dng-backward-version-helper` **[decision for the user]** — `DngBackwardVersion.Compute` maps
+- `dng-backward-version-helper` **[decided 2026-12-19: rewrite to native's rules, keep the type; flags that only
+  affect DNGVersion become obsolete]** — `DngBackwardVersion.Compute` maps
   profile and metadata features (masks, RGB tables, third illuminant, HDR, depth maps) to
   DNGBackwardVersion. Native raises DNGVersion for those, and DNGBackwardVersion only for pixel and
   opcode encoding. Nothing in the SDK calls it; the copier now applies native's DNGVersion rules
@@ -31,6 +32,10 @@
 - `four-colour-gains` **[low priority]** — `ProfileEdits.ApplyGains` scales planes 0–2 only, and with a
   ReductionMatrix the copier's AnalogBalance division is not the same as the in-memory gains. The managed
   render is 3-channel today. Found in review of `5d74f36`.
+- `copier-version-floor` **[decided 2026-12-19: leave as is]** — A copy of a pre-1.4 DNG with a replaced profile keeps
+  its DNGVersion unless the profile needs 1.6 or 1.7; native's writer would write at least 1.4. Renders are the same
+  (native does not gate the 1.4 profile tags on the version), and raising a file below 1.1 would switch off native's
+  lossless-JPEG workaround for its copied bytes. Known difference, not to be changed.
 - `copier-subifd-gain-map` **[low priority]** — A legacy ProfileGainTableMap in a raw SubIFD survives a copy whose
   replacement profile writes its own map (only IFD 0 maps are dropped). Native readers prefer the IFD 0 map, so the
   render is unchanged, but native's writer would not write the old one. Found in review of `f71a10c`.
