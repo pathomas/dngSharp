@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using DngSharp.Dng.Sdk.Container;
 using DngSharp.Dng.Sdk.IO;
+using DngSharp.Dng.Sdk.Math;
 using DngSharp.Dng.Sdk.Primitives;
 using DngSharp.Dng.Sdk.Tiff;
 
@@ -51,10 +52,11 @@ public static class DefaultCropAreaReader
         double originH = origin[0], originV = origin[1];
         double sizeH = size[0], sizeV = size[1];
 
-        int left = activeArea.L + (int)System.Math.Round(originH);
-        int top = activeArea.T + (int)System.Math.Round(originV);
-        int right = left + (int)System.Math.Round(sizeH);
-        int bottom = top + (int)System.Math.Round(sizeV);
+        // Native DefaultCropArea rounds with Round_int32 (dng_utils.h): halves away from zero, not to even.
+        int left = activeArea.L + DngMath.RoundToInt32(originH);
+        int top = activeArea.T + DngMath.RoundToInt32(originV);
+        int right = left + DngMath.RoundToInt32(sizeH);
+        int bottom = top + DngMath.RoundToInt32(sizeV);
 
         if (!activeArea.IsEmpty)
         {
