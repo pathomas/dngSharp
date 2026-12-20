@@ -14,10 +14,11 @@
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
 
-- `triple-illuminant-profiles` — CalibrationIlluminant3, ColorMatrix3 and ProfileHueSatMapData3 are not
-  read, so a DNG 1.6 triple-illuminant profile renders as dual. `ResolveHueSatMap` blends the two
-  bracketing tables; native weights all three by the white's position (`HueSatMapForWhite_Triple`,
-  `CalculateTripleIlluminantWeights`). Found in review of `4abdf75`.
+- `custom-illuminants` **[low priority]** — CalibrationIlluminantN = 255 (lsOther) with IlluminantData1–3 (DNG 1.6)
+  is not read: the port puts such a light at D50 with no temperature, so a triple profile with a custom light gets
+  wrong matrix weights and dual hue/sat maps, and the copier drops IlluminantData. Native derives the white and
+  temperature from IlluminantData (`dng_illuminant_data`). Unlisted EXIF codes (5–8, 25+) also differ: native
+  reads them as lsUnknown-like for the colour spec. Found in review of `311ba2a`.
 - `four-colour-gains` **[low priority]** — `ProfileEdits.ApplyGains` scales planes 0–2 only, and with a
   ReductionMatrix the copier's AnalogBalance division is not the same as the in-memory gains. The managed
   render is 3-channel today. Found in review of `5d74f36`.
@@ -184,6 +185,8 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `plan-2026-12-19-review-fixes` | Fixes from the independent reviews of tasks 3–7: copier version and backward version (`7bc2865`, `a47fbc4`, `f71a10c`); IFD 0 gain maps stay with the negative unless the profile writes its own (`a47fbc4`, `f71a10c`); DefaultCrop rounds halves away from zero as native (`85bc95c`); crop test checks both axes and an offset ActiveArea (`85bc95c`). |
 | `mask-crop-alignment-test` | `MaskedRgbTablesCropTests`: with DefaultCrop (8, 4) 40×48, the render with a semantic mask equals that window of the uncropped render code for code (`9dbc9fd`). Passed at once (coverage gap only); forcing the crop offset to 0 fails it at the mask edge. Plan 2026-12-19 Task 4. |
 | `dng-backward-version-helper` | Rewritten to native's rules (user decision 2026-12-19): `DngBackwardVersion.Compute` starts at 1.1 and rises only for opcode minimum versions, CFA layout 6+, float / transparency mask / compressed 32-bit integers, and lossy compression (native `MinBackwardVersionForCompression`); the type is kept and the flags that only raise DNGVersion are obsolete and ignored. |
+| `triple-illuminant-profiles` | DNG 1.6 triple-illuminant profiles are read, rendered and written as native (`311ba2a`, review fixes after): illuminant 3 with its HueSatMap; matrices use native's colour-spec rule (single when the first two temperatures are unknown or equal; triple on ColorMatrix3); hue/sat maps blended three ways under IlluminantModel 3; the writer writes illuminant 3 only for that model and keeps light-source codes (D55 and standard light B stay distinct). Native fixture 24: mean dE 0.025. |
+| `xmp-orientation-review` | XMP orientation parses the whole packet, reads top-level properties and rdf:value, sscanf-style values, 128 MB limit (`1503326`). Backward version: row interleave 1.2, Float64 1.4 (`90f2124`). |
 | `orientation-xmp-fallback` | The orientation falls back to the IFD 0 XMP `tiff:Orientation` (1–8) when IFD 0 has none, as native (`a78ce19`). Native check: `21_orientation_xmp6` (XMP only) matches the tagged orientation 6, mean dE 0.009. Backward-version review fixes: JPEG XL main images, interleave, 32-bit integers, no opcode floor (`2dab738`). |
 | `copier-dng-version` | A copy with a replacement profile raises DNGVersion as native's writer does: 1.7 for a gain table map, RGB tables or an HDR profile (`Uses_1_7_Features`), 1.6 for a triple illuminant (`Uses_1_6_Features`); DNGBackwardVersion is kept (`16aee71`). Replaces plan Task 3, whose premise (raise DNGBackwardVersion) did not match native. Review fixes to the white-balance reader and copier (native count and colour-plane checks, negative neutral entries, whole-file golden check): `855593b`, `34b140d`. |
 | `orientation-parity` | The CLI turns its outputs upright and writes no Orientation tag, as native `dng_validate` does (`finalImage->Rotate`); `DngRenderer.RenderRgb8` stays in stored order (plan D1). `OrientedImage.Rotate` ports `dng_simple_image::Rotate` (`4a5b09e`). Native check over eight fixtures (`tests/golden/21_orientation_1..8`): mean dE 0.009, p99 0.265, sizes swapped for 5–8 as native. Review fix: `-webp -hdr` passed planar data as interleaved and was scrambled at any orientation (`ca40bcd`). Plan 2026-12-19 Task 2. |
