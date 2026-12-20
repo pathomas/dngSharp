@@ -31,23 +31,28 @@ public static class CameraProfileReader
         ArgumentNullException.ThrowIfNull(ifd);
         ArgumentNullException.ThrowIfNull(shared);
 
+        // Native reads these three with TagValue_real64 whatever their type (dng_shared.cpp ParseTag: the
+        // CheckTagType result is not used), so any numeric type is read.
         if (ifd.Find(DngTagCode.AnalogBalance) is { } analogBalance)
         {
-            var values = ReadURationalDoubles(stream, analogBalance, bigEndian);
-            if (values.Length > 0)
+            var values = ReadReal64(stream, analogBalance, bigEndian);
+            // Native SetAnalogBalance clears an AnalogBalance whose smallest entry is not above 0.
+            if (values.Length > 0 && values.All(v => v > 0.0))
                 shared.AnalogBalance = ToVector(values, analogBalance.Tag);
         }
 
         if (ifd.Find(DngTagCode.AsShotNeutral) is { } asShotNeutral)
         {
-            var values = ReadURationalDoubles(stream, asShotNeutral, bigEndian);
+            var values = ReadReal64(stream, asShotNeutral, bigEndian);
             if (values.Length > 0)
                 shared.SetAsShotNeutral(ToVector(values, asShotNeutral.Tag));
         }
 
-        if (ifd.Find(DngTagCode.AsShotWhiteXY) is { } asShotWhiteXy)
+        // Native uses AsShotWhiteXY only when there is no camera neutral (dng_negative.cpp: SetCameraWhiteXY
+        // after the neutral, guarded by !HasCameraNeutral ()), so a neutral wins when both are present.
+        if (ifd.Find(DngTagCode.AsShotWhiteXY) is { } asShotWhiteXy && shared.AsShotNeutral is null)
         {
-            var values = ReadURationalDoubles(stream, asShotWhiteXy, bigEndian);
+            var values = ReadReal64(stream, asShotWhiteXy, bigEndian);
             if (values.Length >= 2)
                 shared.SetAsShotWhiteXy(new XyCoord(values[0], values[1]));
         }
@@ -297,6 +302,10 @@ public static class CameraProfileReader
 
         return points;
     }
+
+    /// <summary>A numeric tag's values whatever its type (native <c>TagValue_real64</c>); empty when not numeric.</summary>
+    private static double[] ReadReal64(DngStream stream, TiffIfdEntry entry, bool bigEndian) =>
+        TiffValues.ToReal64(ReadAllBytes(stream, entry).Span, entry.Type, (long)entry.Count, bigEndian) ?? [];
 
     private static double[] ReadURationalDoubles(DngStream stream, TiffIfdEntry entry, bool bigEndian)
     {
