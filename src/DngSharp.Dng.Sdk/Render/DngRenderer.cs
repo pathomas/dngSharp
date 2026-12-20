@@ -239,6 +239,10 @@ public static class DngRenderer
         try
         {
             semanticMasks = SemanticMaskReader.ReadAll(stream, container, registry, host);
+            // Native resamples every mask to the Stage 3 bounds before rendering
+            // (ResizeSemanticMasksToMatchStage3, called by dng_validate after BuildStage3). Stage 3 is the ActiveArea,
+            // which is the uncropped grid the RGB-table step reads masks on.
+            semanticMasks = SemanticMaskResampler.ResizeToStage3(semanticMasks, new DngRect(0, 0, (int)uncropped.H, (int)uncropped.W));
         }
         catch (DngException ex)
         {

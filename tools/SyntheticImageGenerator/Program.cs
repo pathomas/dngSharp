@@ -364,6 +364,26 @@ static void WriteGoldenRgbTablesFixtures()
     Write("18_synthetic_rgbtables_sequential", SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(
         size, masks, rgbTables: MaskedRgbTables.Create(RgbTableComposite.Sequential, all),
         dngVersion: dngVersion, mainPixels: pixels));
+
+    // 22: as 18, with the two masks at half resolution (128 x 128), so the render must resample them to the
+    // Stage 3 grid as native does (ResizeSemanticMasksToMatchStage3, bicubic).
+    const int half = size / 2;
+    var skyHalf = new byte[half * half];
+    var personHalf = new byte[half * half];
+    for (int y = 0; y < half; y++)
+        for (int x = 0; x < half; x++)
+        {
+            skyHalf[y * half + x] = (byte)(2 * x);
+            personHalf[y * half + x] = (byte)(2 * y);
+        }
+    Write("22_synthetic_rgbtables_halfmask", SyntheticDngBuilder.BuildLinearRawDngWithSemanticMasks(
+        size,
+        [
+            new SyntheticDngBuilder.SemanticMaskSpec("sky", null, half, half, skyHalf),
+            new SyntheticDngBuilder.SemanticMaskSpec("person", null, half, half, personHalf),
+        ],
+        rgbTables: MaskedRgbTables.Create(RgbTableComposite.Sequential, all),
+        dngVersion: dngVersion, mainPixels: pixels));
 }
 
 // A 17-division sRGB-gamma, sRGB-primaries table whose node value is f(node position).

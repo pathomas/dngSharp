@@ -25,6 +25,7 @@ public class GoldenRgbTablesDiffTests(ITestOutputHelper output)
         "16_synthetic_rgbtables_background",
         "17_synthetic_rgbtables_weighted",
         "18_synthetic_rgbtables_sequential",
+        "22_synthetic_rgbtables_halfmask",
     ];
 
     [Theory]
