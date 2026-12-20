@@ -31,6 +31,12 @@
 - `four-colour-gains` **[low priority]** — `ProfileEdits.ApplyGains` scales planes 0–2 only, and with a
   ReductionMatrix the copier's AnalogBalance division is not the same as the in-memory gains. The managed
   render is 3-channel today. Found in review of `5d74f36`.
+- `copier-subifd-gain-map` **[low priority]** — A legacy ProfileGainTableMap in a raw SubIFD survives a copy whose
+  replacement profile writes its own map (only IFD 0 maps are dropped). Native readers prefer the IFD 0 map, so the
+  render is unchanged, but native's writer would not write the old one. Found in review of `f71a10c`.
+- `gpu-render-crop-offsets` **[low priority]** — `GpuRenderPipeline.Render` with an explicit `crop` reads gain-map and
+  mask positions relative to the crop window, so a direct caller must fold the crop origin into `GainOffsetX/Y`
+  (the CPU path uses Stage 3 coordinates). `GpuRenderBackend` never passes a crop. Found in review of `d1c1d93`.
 - `cct-robertson-low-temp` **[low priority]** — `CctRobertson`'s extended low-temperature path
   is not ported. Native has it off by default. Decided 2026-12-18: add later, not now.
 

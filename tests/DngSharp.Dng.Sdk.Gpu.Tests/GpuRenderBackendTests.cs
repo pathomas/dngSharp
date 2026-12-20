@@ -127,13 +127,13 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
     }
 
     /// <summary>A Float32 mask on the Stage 3 grid (W x H), values from <paramref name="f"/>(row, col).</summary>
-    private static SemanticMask Mask(string name, Func<int, int, float> f)
+    private static SemanticMask Mask(string name, Func<int, int, float> f, int width = W, int height = H)
     {
-        var img = new SimpleImage(new DngRect(0, 0, H, W), 1, PixelType.Float32);
+        var img = new SimpleImage(new DngRect(0, 0, height, width), 1, PixelType.Float32);
         var tile = img.GetTile(img.Bounds);
         var floats = tile.AsTypedSpan<float>();
-        for (int r = 0; r < H; r++)
-            for (int c = 0; c < W; c++)
+        for (int r = 0; r < height; r++)
+            for (int c = 0; c < width; c++)
                 floats[(int)(tile.OffsetBytes(r, c, 0) / 4)] = f(r, c);
         img.WriteTile(tile);
         return new SemanticMask { Name = name, Image = img };
@@ -254,6 +254,51 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         int changed = 0;
         for (int i = 0; i < cpu.Length; i++) if (System.Math.Abs(cpu[i] - without[i]) > 5) changed++;
         Assert.True(changed > cpu.Length / 10, $"RGB tables changed only {changed} of {cpu.Length} codes");
+    }
+
+    // The usual real file: a DefaultCrop inside the ActiveArea, so Stage 3 (the crop) is smaller than the frame the
+    // masks are on, and the window has a crop offset as well as the ActiveArea origin.
+    [Theory]
+    [InlineData(RgbTableComposite.WeightedSum)]
+    [InlineData(RgbTableComposite.Sequential)]
+    public void Gpu_matches_cpu_with_masked_rgb_tables_with_a_crop_inside_the_frame(RgbTableComposite composite)
+    {
+        const int top = 24, left = 16, cropX = 5, cropY = 4, frameW = W + 10, frameH = H + 8;
+        var n = Negative(RgbTablesProfile(composite, encoded: false));
+        var cropped = new PreparedNegative
+        {
+            Stage3 = n.Stage3,
+            Shared = n.Shared,
+            Profile = n.Profile,
+            UncroppedBounds = new DngRect(top, left, top + frameH, left + frameW),
+            Stage3OriginX = left,
+            Stage3OriginY = top,
+            CropOffsetX = cropX,
+            CropOffsetY = cropY,
+            SemanticMasks =
+            [
+                Mask("sky", (r, c) => c / (float)(frameW - 1), frameW, frameH),
+                Mask("person", (r, c) => r / (float)(frameH - 1), frameW, frameH),
+            ],
+        };
+
+        var s = new RenderSettings();
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+        Assert.True(gpuBackend.CanRender(cropped, s));
+        var cpu = new CpuRenderBackend().RenderRgb8(cropped, s);
+        var dev = gpuBackend.RenderRgb8(cropped, s);
+        int max = 0;
+        for (int i = 0; i < cpu.Length; i++) max = System.Math.Max(max, System.Math.Abs(cpu[i] - dev[i]));
+        Assert.True(max <= 2, $"max code difference {max}");
+
+        // The crop offset must move the masks: a render without it differs.
+        var uncroppedOffset = new PreparedNegative
+        {
+            Stage3 = cropped.Stage3, Shared = cropped.Shared, Profile = cropped.Profile,
+            UncroppedBounds = cropped.UncroppedBounds, Stage3OriginX = left, Stage3OriginY = top,
+            SemanticMasks = cropped.SemanticMasks,
+        };
+        Assert.NotEqual(new CpuRenderBackend().RenderRgb8(uncroppedOffset, s), cpu);
     }
 
     [Fact]

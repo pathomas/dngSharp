@@ -305,6 +305,25 @@ public class ProfileTablesWriteTests
     }
 
     [Fact]
+    public void A_source_version_below_1_0_clamps_the_backward_version_at_1_0()
+    {
+        // Native raises a DNGVersion below 1.0 to 1.0 first, then clamps DNGBackwardVersion to it (dng_shared.cpp).
+        var dng = SyntheticDngBuilder.BuildLinearRawDng(new ushort[16 * 16 * 3], 16, 16, planes: 3,
+            dngVersion: [0, 9, 0, 0],
+            configureIfd: (ifd, be) =>
+            {
+                ifd.Entries.RemoveAll(e => e.Tag == DngTagCode.DNGBackwardVersion);
+                ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, [1, 5, 0, 0]));
+            });
+        var copy = Copy(dng, Profile(bigEndian: false));
+
+        var entries = Ifd0Entries(copy, DngTagCode.DNGBackwardVersion);
+        Assert.Single(entries);
+        using var stream = DngMemoryStream.Wrap(copy);
+        Assert.Equal(new byte[] { 1, 0, 0, 0 }, CameraProfileReader.ReadTagBytes(stream, entries[0]).ToArray());
+    }
+
+    [Fact]
     public void Raising_the_version_replaces_a_zero_backward_version()
     {
         // Native reads DNGBackwardVersion 0.0.0.0 as absent (dng_shared.cpp: fDNGBackwardVersion == 0 takes the default).

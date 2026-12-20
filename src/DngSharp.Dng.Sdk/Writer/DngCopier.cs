@@ -150,11 +150,11 @@ public static class DngCopier
 
     /// <summary>
     /// The DNGVersion to write when the replacement profile needs a newer one than the source has, and the
-    /// DNGBackwardVersion to write with it when the source's is implicit. Native reads an absent or zero
-    /// DNGBackwardVersion as DNGVersion &amp; 0xFFFF0000 (dng_shared.cpp), so raising DNGVersion alone would raise it
-    /// too; the copy writes the source's effective value (at least 1.0) instead. Null when nothing is raised.
+    /// DNGBackwardVersion to write with it: the source's effective value as native reads it, so that raising
+    /// DNGVersion does not change it (native derives an absent or zero DNGBackwardVersion from DNGVersion and clamps
+    /// it to DNGVersion, dng_shared.cpp). Null when nothing is raised.
     /// </summary>
-    private static (byte[] Version, byte[]? Backward)? PlanVersionRaise(DngStream source, TiffIfd ifd0, DngCameraProfile profile)
+    private static (byte[] Version, byte[] Backward)? PlanVersionRaise(DngStream source, TiffIfd ifd0, DngCameraProfile profile)
     {
         if (RequiredVersion(profile) is not { } required || ifd0.Find(DngTagCode.DNGVersion) is not { } versionEntry)
             return null;
@@ -170,7 +170,9 @@ public static class DngCopier
             : new byte[4];
         if (backward.All(x => x == 0)) backward = [version[0], version[1], 0, 0];
         if (IsBelow(backward, [1, 0, 0, 0])) backward = [1, 0, 0, 0];
-        if (IsBelow(version, backward) && !IsBelow(version, [1, 0, 0, 0])) backward = version;
+        // Native raises a DNGVersion below 1.0 to 1.0 first, then clamps the backward version to it.
+        var effectiveVersion = IsBelow(version, [1, 0, 0, 0]) ? new byte[] { 1, 0, 0, 0 } : version;
+        if (IsBelow(effectiveVersion, backward)) backward = effectiveVersion;
         return (required, backward);
     }
 
@@ -303,15 +305,14 @@ public static class DngCopier
 
             // A replacement profile's features set a minimum DNGVersion, as native's writer raises it; a newer
             // version stays. Native raises DNGBackwardVersion only for how pixels and opcodes are encoded, which a
-            // copy keeps, so the source's effective backward version is kept (written out when it was implicit).
+            // copy keeps, so the source's effective backward version is written next to it (PlanVersionRaise).
             if (e.Tag == DngTagCode.DNGVersion && versionRaise is { } raise)
             {
                 dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, raise.Version));
-                if (raise.Backward is { } backward)
-                    dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, backward));
+                dst.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, raise.Backward));
                 continue;
             }
-            if (e.Tag == DngTagCode.DNGBackwardVersion && versionRaise?.Backward is not null)
+            if (e.Tag == DngTagCode.DNGBackwardVersion && versionRaise is not null)
                 continue; // replaced next to DNGVersion above
 
             dst.Entries.Add(CopyEntry(source, e));

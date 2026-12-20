@@ -13,9 +13,11 @@ namespace DngSharp.Dng.Sdk.Tests.Golden;
 /// Masked RGB tables against native <c>dng_validate -tif</c> on the synthetic fixtures from
 /// <c>SyntheticImageGenerator --golden-rgbtables</c>: 16 (background only), 17 (weighted sum), 18 (sequential),
 /// 22 (as 18, half-resolution ramp masks) and 23 (as 18, 170x170 masks with hard edges). Each is a 256x256 DNG 1.6
-/// with RGBTables. 22 and 23 check the mask resample: with the kernel constant at -0.5 they reach max dE 6.1 and
-/// 4.6, with a half-pixel phase error 12.8 and 62.9, both over the 2.0 limit (measured 2026-12-19). Skips when the
-/// native render is absent, and fails when <c>DNG_GOLDEN_REQUIRED=1</c>.
+/// with RGBTables. 22 and 23 check the mask resample (measured 2026-12-19, max dE for 22 / 23): kernel constant
+/// -0.5 instead of -0.75: 6.1 / 4.6; bilinear kernel: 8.5 / 17.6; half-pixel phase error: 12.8 / 62.9; zeros instead
+/// of edge repeat: 53.2 / 42.5. Each is caught by the 2.0 max limit on both fixtures; none by the 0.5 mean limit.
+/// Native itself reaches max 1.06 / 1.23. Skips when the native render is absent, and fails when
+/// <c>DNG_GOLDEN_REQUIRED=1</c>.
 /// </summary>
 public class GoldenRgbTablesDiffTests(ITestOutputHelper output)
 {
