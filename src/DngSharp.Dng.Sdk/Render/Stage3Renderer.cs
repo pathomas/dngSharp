@@ -152,12 +152,19 @@ public static class Stage3Renderer
     }
 
     /// <summary>
-    /// Estimate the as-shot correlated color temperature from shared
-    /// metadata (<see cref="DngShared.AsShotNeutral"/> or
-    /// <see cref="DngShared.AsShotWhiteXy"/>), defaulting to 6500K when
-    /// neither is present. Exposed so callers can resolve auxiliary
-    /// per-illuminant data (e.g. <see cref="CameraColorMatrix.ResolveHueSatMap"/>)
-    /// using the same estimate as <see cref="ResolveCameraToXyzD50"/>.
+    /// The temperature to blend a profile's HueSatMap at: the temperature of the white the render uses
+    /// (<see cref="ResolveWhiteXy"/>), as native blends at <c>spec->WhiteXY ()</c> (dng_render.cpp,
+    /// HueSatMapForWhite). Falls back to <see cref="EstimateAsShotKelvin"/> when the profile has no colour matrix.
+    /// </summary>
+    public static double ResolveHueSatKelvin(DngCameraProfile? profile, DngShared shared) =>
+        ResolveWhiteXy(profile, shared) is { } white
+            ? Color.Cct.CctRobertson.XyToTemperatureTint(white).Kelvin
+            : EstimateAsShotKelvin(shared);
+
+    /// <summary>
+    /// A coarse as-shot temperature from shared metadata alone: AsShotWhiteXY converted directly, 6500 K for
+    /// AsShotNeutral (no profile is available here to solve it), or 6500 K when neither is present. It is not
+    /// the white the render uses; for a HueSatMap use <see cref="ResolveHueSatKelvin"/>.
     /// </summary>
     public static double EstimateAsShotKelvin(DngShared shared)
     {
