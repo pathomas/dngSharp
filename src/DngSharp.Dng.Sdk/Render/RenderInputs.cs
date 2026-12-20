@@ -24,4 +24,5 @@ public sealed record RenderInputs(
     int GainOffsetY,
     MaskedRgbTablesApplier? RgbTables,
     DngVector? CameraWhite = null,
-    HueSatMap? CreativeLookTable = null);
+    HueSatMap? CreativeLookTable = null,
+    bool RecoverHighlights = false);

@@ -289,6 +289,7 @@ public static class Stage3Renderer
     /// <param name="rgbTables">Masked RGB tables (RGBTables entries, background and named), applied after the tone curve on the native path.</param>
     /// <param name="creativeLookTable">Optional creative look table (<see cref="CreativeLook"/>), applied right after <paramref name="lookTable"/>.</param>
     /// <param name="cameraWhite">Per-channel camera white: camera values are clipped to it before the camera-to-ProPhoto matrix (native). Null means no clip.</param>
+    /// <param name="recoverHighlights">Not native: rebuild saturated channels instead of the camera-white clip, and a soft shoulder after exposure (<see cref="HighlightRecovery"/>). Native order only.</param>
     /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
@@ -311,7 +312,8 @@ public static class Stage3Renderer
         int gainOffsetY = 0,
         MaskedRgbTablesApplier? rgbTables = null,
         DngVector? cameraWhite = null,
-        HueSatMap? creativeLookTable = null)
+        HueSatMap? creativeLookTable = null,
+        bool recoverHighlights = false)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -359,7 +361,7 @@ public static class Stage3Renderer
                                                 native, lookTable, creativeLookTable, overrange,
                                                 gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
                                                 System.Math.Pow(2.0, baselineExposure), rgbTables,
-                                                cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), host?.MaxTileEdgePixels ?? 256);
+                                                cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), recoverHighlights && native, host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
@@ -674,6 +676,7 @@ public static class Stage3Renderer
         double gainExposure,
         MaskedRgbTablesApplier? rgbTables,
         DngVector cameraWhite,
+        bool recoverHighlights,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
@@ -757,16 +760,30 @@ public static class Stage3Renderer
         /// </summary>
         private static double PinUnit(double x) => double.IsNaN(x) ? 0.0 : System.Math.Clamp(x, 0.0, 1.0);
 
+        private static double PinPositive(double x) => double.IsNaN(x) ? 0.0 : System.Math.Max(x, 0.0);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private void Transform(double cr, double cg, double cb, int px, int py, out double or, out double og, out double ob)
         {
             // Native RefBaselineABCtoRGB: clip to camera white, convert, then pin ProPhoto to [0, 1].
-            cr = System.Math.Min(cr, _clipR);
-            cg = System.Math.Min(cg, _clipG);
-            cb = System.Math.Min(cb, _clipB);
-            double pr = PinUnit(_a00 * cr + _a01 * cg + _a02 * cb);
-            double pg = PinUnit(_a10 * cr + _a11 * cg + _a12 * cb);
-            double pb = PinUnit(_a20 * cr + _a21 * cg + _a22 * cb);
+            double pr, pg, pb;
+            if (recoverHighlights)
+            {
+                // Not native: rebuild saturated channels and keep the rest, then pin only below.
+                HighlightRecovery.Reconstruct(ref cr, ref cg, ref cb, _clipR, _clipG, _clipB);
+                pr = PinPositive(_a00 * cr + _a01 * cg + _a02 * cb);
+                pg = PinPositive(_a10 * cr + _a11 * cg + _a12 * cb);
+                pb = PinPositive(_a20 * cr + _a21 * cg + _a22 * cb);
+            }
+            else
+            {
+                cr = System.Math.Min(cr, _clipR);
+                cg = System.Math.Min(cg, _clipG);
+                cb = System.Math.Min(cb, _clipB);
+                pr = PinUnit(_a00 * cr + _a01 * cg + _a02 * cb);
+                pg = PinUnit(_a10 * cr + _a11 * cg + _a12 * cb);
+                pb = PinUnit(_a20 * cr + _a21 * cg + _a22 * cb);
+            }
 
             hueSatMap?.Apply(ref pr, ref pg, ref pb, overrange);
 
@@ -790,6 +807,10 @@ public static class Stage3Renderer
                     pg *= exposureScale;
                     pb *= exposureScale;
                 }
+
+                // Recovered highlights: a soft shoulder instead of the ramp's clip at 1 (not native).
+                if (recoverHighlights && !overrange)
+                    HighlightRecovery.Shoulder(ref pr, ref pg, ref pb);
 
                 // Look table after exposure and before the tone curve (dng_render.cpp).
                 lookTable?.Apply(ref pr, ref pg, ref pb, overrange);

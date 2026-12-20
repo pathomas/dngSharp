@@ -46,6 +46,10 @@ public struct RenderParams
     /// <summary>Camera white per channel: camera values are clipped to it before the matrix (native).</summary>
     public float ClipR, ClipG, ClipB;
 
+    /// <summary>Highlight recovery (render option, not native; CPU HighlightRecovery): 1 rebuilds saturated channels
+    /// instead of the camera-white clip, pins ProPhoto only below, and adds the soft shoulder after exposure.</summary>
+    public int Recover;
+
     public int HasHueSatMap;
     public int NativeTone;
     public int HasRamp;
@@ -272,17 +276,25 @@ public static class GpuKernels
         float r = src[s], g = src[s + srcPlane], b = src[s + 2 * srcPlane];
 
         // Native RefBaselineABCtoRGB: clip to camera white, convert, then pin ProPhoto to [0, 1].
-        r = XMath.Min(r, p.ClipR);
-        g = XMath.Min(g, p.ClipG);
-        b = XMath.Min(b, p.ClipB);
+        if (p.Recover != 0)
+        {
+            ReconstructGpu(ref r, ref g, ref b, p.ClipR, p.ClipG, p.ClipB);
+        }
+        else
+        {
+            r = XMath.Min(r, p.ClipR);
+            g = XMath.Min(g, p.ClipG);
+            b = XMath.Min(b, p.ClipB);
+        }
         float or = p.A00 * r + p.A01 * g + p.A02 * b;
         float og = p.A10 * r + p.A11 * g + p.A12 * b;
         float ob = p.A20 * r + p.A21 * g + p.A22 * b;
         if (p.HasHueSatMap != 0)
         {
-            or = XMath.Clamp(or, 0f, 1f);
-            og = XMath.Clamp(og, 0f, 1f);
-            ob = XMath.Clamp(ob, 0f, 1f);
+            float top = p.Recover != 0 ? float.MaxValue : 1f;
+            or = XMath.Clamp(or, 0f, top);
+            og = XMath.Clamp(og, 0f, top);
+            ob = XMath.Clamp(ob, 0f, top);
         }
 
         // HasHueSatMap = the ProPhoto split is active. HSV only when a table is given.
@@ -309,6 +321,10 @@ public static class GpuKernels
                 og *= p.ExposureScale;
                 ob *= p.ExposureScale;
             }
+
+            // Recovered highlights: a soft shoulder instead of the ramp's clip at 1 (CPU HighlightRecovery.Shoulder).
+            if (p.Recover != 0)
+                ShoulderGpu(ref or, ref og, ref ob);
 
             // Look table after exposure and before the tone curve (dng_render.cpp; CPU Stage3Renderer.Transform).
             if (p.HasLook != 0 && look.Length > 0)
@@ -690,6 +706,44 @@ public static class GpuKernels
         r = XMath.Clamp(r * gain, 0f, 1f);
         g = XMath.Clamp(g * gain, 0f, 1f);
         b = XMath.Clamp(b * gain, 0f, 1f);
+    }
+
+    /// <summary>CPU HighlightRecovery.ClipWeight.</summary>
+    private static float ClipWeightGpu(float v)
+    {
+        if (v <= 0.90f) return 0f;
+        if (v >= 0.99f) return 1f;
+        float t = (v - 0.90f) / (0.99f - 0.90f);
+        return t * t * (3f - 2f * t);
+    }
+
+    /// <summary>CPU HighlightRecovery.Reconstruct.</summary>
+    private static void ReconstructGpu(ref float r, ref float g, ref float b, float wr, float wg, float wb)
+    {
+        float tr = ClipWeightGpu(r), tg = ClipWeightGpu(g), tb = ClipWeightGpu(b);
+        if (tr == 0f && tg == 0f && tb == 0f)
+            return;
+        float ur = r / wr, ug = g / wg, ub = b / wb;
+        float qr = 1f - tr, qg = 1f - tg, qb = 1f - tb;
+        float max = XMath.Max(ur, XMath.Max(ug, ub));
+        float estimate = (qr * ur + qg * ug + qb * ub + 1e-3f * max) / (qr + qg + qb + 1e-3f);
+        r = (ur + tr * (estimate - ur)) * wr;
+        g = (ug + tg * (estimate - ug)) * wg;
+        b = (ub + tb * (estimate - ub)) * wb;
+    }
+
+    /// <summary>CPU HighlightRecovery.Shoulder (knee 0.8).</summary>
+    private static void ShoulderGpu(ref float r, ref float g, ref float b)
+    {
+        float m = XMath.Max(r, XMath.Max(g, b));
+        if (!(m > 0.8f))
+            return;
+        float s = 0.8f + 0.2f * XMath.Tanh((m - 0.8f) / 0.2f);
+        float k = s / m;
+        float w = XMath.Clamp((m - 1f) / 2f, 0f, 1f);
+        r = r * k + w * (s - r * k);
+        g = g * k + w * (s - g * k);
+        b = b * k + w * (s - b * k);
     }
 
     /// <summary>Native dng_render ramp (dng_function_exposure_ramp::Evaluate), per channel.</summary>

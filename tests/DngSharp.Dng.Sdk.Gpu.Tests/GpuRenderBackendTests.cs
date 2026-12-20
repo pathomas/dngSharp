@@ -397,6 +397,19 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
     }
 
     [Theory]
+    [InlineData(1.0, false)]
+    [InlineData(-1.5, true)]
+    public void Gpu_matches_cpu_with_recovered_highlights(double ev, bool linear)
+    {
+        var n = Negative(Profile(withCurve: true));
+        var s = new RenderSettings(Exposure: ev, LinearNegativeExposure: linear, RecoverHighlights: true);
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = new GpuRenderBackend(gpu.Pipeline).RenderRgb8(n, s);
+        Assert.True(MaxDifference(cpu, dev) <= 2, $"max code difference {MaxDifference(cpu, dev)}");
+        Assert.True(MaxDifference(cpu, new CpuRenderBackend().RenderRgb8(n, s with { RecoverHighlights = false })) > 5);
+    }
+
+    [Theory]
     [InlineData(0.58)]
     [InlineData(-0.75)]
     public void Gpu_matches_cpu_with_a_render_exposure(double ev)

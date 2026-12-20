@@ -33,6 +33,7 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="GainOffsetY">Absolute position of the render window's row 0 in the uncropped frame.</param>
 /// <param name="RgbTables">Masked RGB tables (from <c>MaskedRgbTablesApplier.GpuPlan</c>), applied after the tone curve. Null means none.</param>
 /// <param name="LookTable">Profile look table (linear encoding), applied after exposure and before the tone curve in native SDR order. Null means none.</param>
+/// <param name="RecoverHighlights">Highlight recovery (render option, not native; CPU HighlightRecovery). Native SDR order only.</param>
 /// <param name="CreativeLookTable">Creative look table (linear encoding; render option, not native), applied right after <paramref name="LookTable"/>. Null means none.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
@@ -51,7 +52,8 @@ public sealed record GpuRenderParams(
     int GainOffsetY = 0,
     MaskedRgbTablesGpuPlan? RgbTables = null,
     HueSatMap? LookTable = null,
-    HueSatMap? CreativeLookTable = null);
+    HueSatMap? CreativeLookTable = null,
+    bool RecoverHighlights = false);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -470,6 +472,7 @@ public sealed class GpuRenderPipeline : IDisposable
         p.A20 = (float)a[2, 0]; p.A21 = (float)a[2, 1]; p.A22 = (float)a[2, 2];
         var cw = render.CameraWhite ?? DngVector.Of(1.0, 1.0, 1.0);
         p.ClipR = (float)cw[0]; p.ClipG = (float)cw[1]; p.ClipB = (float)cw[2];
+        p.Recover = render.RecoverHighlights && render.NativeSdrTone ? 1 : 0;
         p.B00 = (float)b[0, 0]; p.B01 = (float)b[0, 1]; p.B02 = (float)b[0, 2];
         p.B10 = (float)b[1, 0]; p.B11 = (float)b[1, 1]; p.B12 = (float)b[1, 2];
         p.B20 = (float)b[2, 0]; p.B21 = (float)b[2, 1]; p.B22 = (float)b[2, 2];

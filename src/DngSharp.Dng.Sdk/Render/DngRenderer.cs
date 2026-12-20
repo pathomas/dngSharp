@@ -117,6 +117,11 @@ public sealed class PreparedNegative
 /// tone), instead of native's tone, which keeps white at white. Values are still clipped at the camera white first, so
 /// nothing above white is recovered and clipped highlights stay neutral. False is native's render.
 /// </param>
+/// <param name="RecoverHighlights">
+/// Not native: instead of clipping camera values at the camera white, keep every channel that is not saturated in the
+/// file, rebuild saturated ones from the others, and roll highlights off softly after exposure
+/// (<see cref="HighlightRecovery"/>). False is native's render.
+/// </param>
 /// <param name="Look">A Lightroom creative look to apply (not native; see <see cref="CreativeLook"/>). Null is native's render.</param>
 public sealed record RenderSettings(
     OutputColorSpace ColorSpace = OutputColorSpace.Srgb,
@@ -124,7 +129,8 @@ public sealed record RenderSettings(
     DngCameraProfile? ProfileOverride = null,
     double Exposure = 0.0,
     CreativeLook? Look = null,
-    bool LinearNegativeExposure = false);
+    bool LinearNegativeExposure = false,
+    bool RecoverHighlights = false);
 
 /// <summary>
 /// The DNG → RGB render chain. <see cref="Prepare"/> does the slow decode,
@@ -337,7 +343,8 @@ public static class DngRenderer
         // same gain in its white point, so the raw-domain black point has no Stage3Gain factor.
         double shadows = n.OutputReferred || profile?.DefaultBlackRender == DefaultBlackRender.None ? 0.0 : 5.0;
         double black = System.Math.Min(shadows * n.Shared.ShadowScale * 0.001, 0.99 * white);
-        var ramp = new ExposureRamp(white, black, black, overrange);
+        // Recovered highlights pass the ramp above 1 and are rolled off by the shoulder instead.
+        var ramp = new ExposureRamp(white, black, black, overrange || s.RecoverHighlights);
         var exposureTone = new ExposureTone(linearNegative ? 0.0 : exposure);
 
         // Tone curve: the profile curve if present; otherwise ACR3 (or identity for output-referred files).
@@ -385,7 +392,8 @@ public static class DngRenderer
             gainMap, n.UncroppedBounds, n.CropOffsetX + n.Stage3OriginX, n.CropOffsetY + n.Stage3OriginY,
             MaskedTables(profile, n),
             Stage3Renderer.ResolveCameraWhite(profile, n.Shared),
-            s.Look?.Table);
+            s.Look?.Table,
+            s.RecoverHighlights);
     }
 
     /// <summary>
@@ -414,7 +422,8 @@ public static class DngRenderer
             gainOffsetY: inp.GainOffsetY,
             rgbTables: inp.RgbTables,
             cameraWhite: inp.CameraWhite,
-            creativeLookTable: inp.CreativeLookTable);
+            creativeLookTable: inp.CreativeLookTable,
+            recoverHighlights: inp.RecoverHighlights);
     }
 
     /// <summary>

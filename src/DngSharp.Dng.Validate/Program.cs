@@ -203,6 +203,9 @@ static class Cli
         /// <summary>-linear-exposure: a negative exposure darkens linearly, without native's white-preserving tone (not native).</summary>
         public bool LinearNegativeExposure { get; set; }
 
+        /// <summary>-recover-highlights: rebuild saturated channels instead of native's camera-white clip, with a soft shoulder (not native).</summary>
+        public bool RecoverHighlights { get; set; }
+
         /// <summary>Build the <see cref="DngHost"/> that carries these options into the SDK.</summary>
         public DngHost CreateHost() => new() { MaxThreads = Threads };
     }
@@ -233,6 +236,9 @@ static class Cli
                     break;
                 case "-linear-exposure":
                     opts.LinearNegativeExposure = true;
+                    break;
+                case "-recover-highlights":
+                    opts.RecoverHighlights = true;
                     break;
                 case "-profile":
                     if (i + 1 >= args.Length)
@@ -434,7 +440,7 @@ static class Cli
             }
         }
         var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure, Look: look,
-            LinearNegativeExposure: opts.LinearNegativeExposure);
+            LinearNegativeExposure: opts.LinearNegativeExposure, RecoverHighlights: opts.RecoverHighlights);
         if (exposure != 0.0)
             Console.WriteLine($"  (render exposure {exposure:+0.00;-0.00} EV)");
         if (prepared.MaskWarning is { } maskWarning)

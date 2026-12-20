@@ -53,7 +53,8 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
             GainOffsetY: inp.GainOffsetY,
             RgbTables: inp.RgbTables?.GpuPlan(),
             LookTable: inp.LookTable,
-            CreativeLookTable: inp.CreativeLookTable);
+            CreativeLookTable: inp.CreativeLookTable,
+            RecoverHighlights: inp.RecoverHighlights);
 
         var linear = pipeline.Render(n.Stage3, render);
         return DngRenderer.Quantize8(linear, n.Mask);
