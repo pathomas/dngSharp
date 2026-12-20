@@ -66,6 +66,11 @@ public sealed record XmpLook(string? Name, double Amount, string? LookTableDiges
         "Version" or "ProcessVersion" or "LookTable" or "ToneCurvePV2012" => true,
         "ToneCurvePV2012Red" or "ToneCurvePV2012Green" or "ToneCurvePV2012Blue" => Curve(element) is null,
         "ConvertToGrayscale" => string.Equals(value.Trim(), "False", StringComparison.OrdinalIgnoreCase),
+        // The profile the look was made for (informational), and point-color placeholders: an unused slot is all -1,
+        // and its variance only qualifies a point color.
+        "CameraProfile" or "ColorVariance" => true,
+        "PointColors" => element is not null && element.Descendants(RdfNs + "li").All(li => li.Value.Split(',')
+            .All(v => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out var d) && d == -1.0)),
         _ => false,
     };
 

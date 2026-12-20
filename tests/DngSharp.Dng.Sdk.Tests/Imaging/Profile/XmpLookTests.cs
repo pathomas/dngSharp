@@ -62,6 +62,25 @@ public class XmpLookTests
         Assert.Empty(plain.Unsupported);
     }
 
+    /// <summary>
+    /// Placeholders Lightroom writes into every Adobe Color look in the test files: the profile the look was made for,
+    /// an unused point-color slot (all -1) and its variance. They change nothing and are not reported.
+    /// </summary>
+    [Fact]
+    public void Lightroom_placeholders_are_not_reported()
+    {
+        const string unused = "-1.000000, -1.000000, -1.000000, -1.000000, -1.000000";
+        var packet = Packet(parameters: $"crs:LookTable=\"{Digest}\" crs:CameraProfile=\"Adobe Standard\"")
+            .Replace("</rdf:Description></crs:Parameters>",
+                $"<crs:PointColors><rdf:Seq><rdf:li>{unused}</rdf:li></rdf:Seq></crs:PointColors>" +
+                "<crs:ColorVariance><rdf:Seq><rdf:li>-50.000000</rdf:li></rdf:Seq></crs:ColorVariance></rdf:Description></crs:Parameters>");
+        Assert.Empty(XmpLook.Read(Bytes(packet))!.Unsupported);
+
+        // A point color that is set is reported.
+        var used = packet.Replace(unused, "0.5, 0.2, 0.1, -1.000000, -1.000000");
+        Assert.Equal(["PointColors"], XmpLook.Read(Bytes(used))!.Unsupported.ToArray());
+    }
+
     [Fact]
     public void Real_camera_raw_packet_form_reads()
     {
