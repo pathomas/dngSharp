@@ -23,4 +23,5 @@ public sealed record RenderInputs(
     int GainOffsetX,
     int GainOffsetY,
     MaskedRgbTablesApplier? RgbTables,
-    DngVector? CameraWhite = null);
+    DngVector? CameraWhite = null,
+    HueSatMap? CreativeLookTable = null);

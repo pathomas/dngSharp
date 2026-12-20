@@ -69,6 +69,14 @@ public struct RenderParams
     public int LookSatDivisions;
     public int LookValDivisions;
 
+    /// <summary>Creative look table (render option, not native), right after the look table. 1 when present.
+    /// Its entries follow the look table's in the same buffer, from <see cref="CreativeOffset"/> floats.</summary>
+    public int HasCreative;
+    public int CreativeHueDivisions;
+    public int CreativeSatDivisions;
+    public int CreativeValDivisions;
+    public int CreativeOffset;
+
     /// <summary>Gain table map (ProfileGainTableMap), applied after the HueSatMap and before exposure (native order).</summary>
     public int HasGain;
     public int GainPointsV;
@@ -305,6 +313,10 @@ public static class GpuKernels
             // Look table after exposure and before the tone curve (dng_render.cpp; CPU Stage3Renderer.Transform).
             if (p.HasLook != 0 && look.Length > 0)
                 ApplyHueSatMap(look, p.LookHueDivisions, p.LookSatDivisions, p.LookValDivisions, ref or, ref og, ref ob);
+            // A creative look's table right after (CPU Stage3Renderer, creativeLookTable).
+            if (p.HasCreative != 0)
+                ApplyHueSatMap(look.SubView(p.CreativeOffset, look.Length - p.CreativeOffset),
+                    p.CreativeHueDivisions, p.CreativeSatDivisions, p.CreativeValDivisions, ref or, ref og, ref ob);
 
             if (curveIn.Length > 0)
                 RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut, p);

@@ -20,6 +20,7 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
     public bool CanRender(PreparedNegative n, RenderSettings s)
     {
         if (!s.ToneMapToSdr) return false;
+        if (s.Look?.Table is { ValueEncoding: not ProfileTableEncoding.Linear }) return false;
         var profile = s.ProfileOverride ?? n.Profile;
         if (profile is null) return true;
         if (profile.DynamicRange == ProfileDynamicRange.HighDynamicRange) return false;
@@ -51,7 +52,8 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
             GainOffsetX: inp.GainOffsetX,
             GainOffsetY: inp.GainOffsetY,
             RgbTables: inp.RgbTables?.GpuPlan(),
-            LookTable: inp.LookTable);
+            LookTable: inp.LookTable,
+            CreativeLookTable: inp.CreativeLookTable);
 
         var linear = pipeline.Render(n.Stage3, render);
         return DngRenderer.Quantize8(linear, n.Mask);

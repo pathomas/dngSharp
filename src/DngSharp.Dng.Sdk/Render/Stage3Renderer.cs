@@ -287,6 +287,7 @@ public static class Stage3Renderer
     /// <param name="gainOffsetX">Offset from this image's columns to the uncropped column (crop origin plus bounds).</param>
     /// <param name="gainOffsetY">Offset from this image's rows to the uncropped row.</param>
     /// <param name="rgbTables">Masked RGB tables (RGBTables entries, background and named), applied after the tone curve on the native path.</param>
+    /// <param name="creativeLookTable">Optional creative look table (<see cref="CreativeLook"/>), applied right after <paramref name="lookTable"/>.</param>
     /// <param name="cameraWhite">Per-channel camera white: camera values are clipped to it before the camera-to-ProPhoto matrix (native). Null means no clip.</param>
     /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
@@ -309,7 +310,8 @@ public static class Stage3Renderer
         int gainOffsetX = 0,
         int gainOffsetY = 0,
         MaskedRgbTablesApplier? rgbTables = null,
-        DngVector? cameraWhite = null)
+        DngVector? cameraWhite = null,
+        HueSatMap? creativeLookTable = null)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -354,7 +356,7 @@ public static class Stage3Renderer
             var proPhotoToOutput = ProPhotoToOutputSpace(colorSpace);
             var task = new HueSatMapRenderTask(stage3, output, cameraToProPhoto, proPhotoToOutput,
                                                 hueSatMap, exposureScale, exposureFunc, toneChain,
-                                                native, lookTable, overrange,
+                                                native, lookTable, creativeLookTable, overrange,
                                                 gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
                                                 System.Math.Pow(2.0, baselineExposure), rgbTables,
                                                 cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), host?.MaxTileEdgePixels ?? 256);
@@ -408,6 +410,10 @@ public static class Stage3Renderer
             return 12.92 * linear;
         return 1.055 * System.Math.Pow(linear, 1.0 / 2.4) - 0.055;
     }
+
+    /// <summary>Inverse of <see cref="SrgbGamma"/>: an sRGB-encoded value back to linear.</summary>
+    public static double SrgbLinear(double encoded) =>
+        encoded <= 0.04045 ? encoded / 12.92 : System.Math.Pow((encoded + 0.055) / 1.055, 2.4);
 
     /// <summary>
     /// Clamp, apply sRGB gamma, and quantize a float pixel buffer to a UInt8
@@ -659,6 +665,7 @@ public static class Stage3Renderer
         Func<double, double>? toneCurve,
         bool toneInProPhoto,
         HueSatMap? lookTable,
+        HueSatMap? creativeLookTable,
         bool overrange,
         GainTableMap? gainMap,
         DngRect gainArea,
@@ -786,6 +793,8 @@ public static class Stage3Renderer
 
                 // Look table after exposure and before the tone curve (dng_render.cpp).
                 lookTable?.Apply(ref pr, ref pg, ref pb, overrange);
+                // A creative look's table (render option, not native) right after the profile's.
+                creativeLookTable?.Apply(ref pr, ref pg, ref pb, overrange);
 
                 if (toneCurve is not null)
                 {

@@ -76,6 +76,9 @@ public sealed class PreparedNegative
     /// </summary>
     public double? XmpExposure2012 { get; init; }
 
+    /// <summary>The file's XMP packet (IFD 0), or empty. Used to build a <see cref="CreativeLook"/>.</summary>
+    public ReadOnlyMemory<byte> Xmp { get; init; }
+
     /// <summary>
     /// A copy of this negative with a different Stage 3 image; everything else is shared. Used by the compare
     /// tool to apply white-balance gains without re-reading the file.
@@ -97,6 +100,7 @@ public sealed class PreparedNegative
         SemanticMasks = SemanticMasks,
         SemanticMaskWarning = SemanticMaskWarning,
         XmpExposure2012 = XmpExposure2012,
+        Xmp = Xmp,
     };
 }
 
@@ -108,11 +112,13 @@ public sealed class PreparedNegative
 /// Render exposure in stops (native <c>dng_render::SetExposure</c>), added to the total baseline exposure for the
 /// exposure ramp and the negative-exposure tone. 0 is native dng_validate's render.
 /// </param>
+/// <param name="Look">A Lightroom creative look to apply (not native; see <see cref="CreativeLook"/>). Null is native's render.</param>
 public sealed record RenderSettings(
     OutputColorSpace ColorSpace = OutputColorSpace.Srgb,
     bool ToneMapToSdr = true,
     DngCameraProfile? ProfileOverride = null,
-    double Exposure = 0.0);
+    double Exposure = 0.0,
+    CreativeLook? Look = null);
 
 /// <summary>
 /// The DNG → RGB render chain. <see cref="Prepare"/> does the slow decode,
@@ -278,6 +284,7 @@ public static class DngRenderer
             SemanticMasks = semanticMasks,
             SemanticMaskWarning = semanticMaskWarning,
             XmpExposure2012 = ReadXmpExposure2012(container, stream),
+            Xmp = ReadXmpPacket(container, stream),
         };
     }
 
@@ -350,13 +357,27 @@ public static class DngRenderer
             toneCurve = Acr3DefaultToneCurve.Evaluate;
         }
 
+        // A creative look's curve after the base tone (render option, not native). The HDR overrange tone runs in an
+        // encoded domain, so the look's curve is left out there.
+        if (s.Look?.ToneCurve is not null && !overrange)
+        {
+            toneCurve = s.Look.ComposeTone(toneCurve);
+            curvePoints = new (double Input, double Output)[4097];
+            for (int i = 0; i < curvePoints.Length; i++)
+            {
+                double x = i / 4096.0;
+                curvePoints[i] = (x, toneCurve(x));
+            }
+        }
+
         // Native: the selected profile's own gain map, else the negative's (IFD 0 or Raw IFD), even with a ProfileOverride.
         var gainMap = EffectiveGainMap(n, s);
         return new RenderInputs(camToXyz, baselineExposure, hueSatMap, ramp, exposureTone,
             curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred,
             gainMap, n.UncroppedBounds, n.CropOffsetX + n.Stage3OriginX, n.CropOffsetY + n.Stage3OriginY,
             MaskedTables(profile, n),
-            Stage3Renderer.ResolveCameraWhite(profile, n.Shared));
+            Stage3Renderer.ResolveCameraWhite(profile, n.Shared),
+            s.Look?.Table);
     }
 
     /// <summary>
@@ -384,7 +405,8 @@ public static class DngRenderer
             gainOffsetX: inp.GainOffsetX,
             gainOffsetY: inp.GainOffsetY,
             rgbTables: inp.RgbTables,
-            cameraWhite: inp.CameraWhite);
+            cameraWhite: inp.CameraWhite,
+            creativeLookTable: inp.CreativeLookTable);
     }
 
     /// <summary>
@@ -533,6 +555,11 @@ public static class DngRenderer
             return fromXmp;
         return 1;
     }
+
+    private static ReadOnlyMemory<byte> ReadXmpPacket(DngContainer container, DngStream stream) =>
+        container.TopLevelIfds.Count > 0 && container.TopLevelIfds[0].Find(DngTagCode.XMP) is { } xmp
+            ? Imaging.Profile.CameraProfileReader.ReadTagBytes(stream, xmp)
+            : ReadOnlyMemory<byte>.Empty;
 
     private static double? ReadXmpExposure2012(DngContainer container, DngStream stream)
     {

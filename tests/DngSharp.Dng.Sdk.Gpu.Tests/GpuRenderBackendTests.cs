@@ -354,6 +354,38 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Gpu_matches_cpu_with_a_creative_look(bool profileLook, bool withCurve)
+    {
+        var profile = Profile(withCurve: true);
+        if (profileLook) profile.LookTable = Table(12, 5, 1, 0.5f);
+        var n = Negative(profile);
+        (double, double)[]? curve = withCurve ? [(0, 0), (0.1, 0.06), (0.5, 0.5), (0.9, 0.95), (1, 1)] : null;
+        var s = new RenderSettings(Look: new CreativeLook("Test", Table(8, 4, 3, 1f), curve));
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+
+        Assert.True(gpuBackend.CanRender(n, s));
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = gpuBackend.RenderRgb8(n, s);
+        Assert.True(MaxDifference(cpu, dev) <= 2, $"max code difference {MaxDifference(cpu, dev)}");
+        // Guard: the look must change the render.
+        Assert.True(MaxDifference(cpu, new CpuRenderBackend().RenderRgb8(n, new RenderSettings())) > 5);
+    }
+
+    [Fact]
+    public void Gpu_declines_an_encoded_creative_look_table()
+    {
+        var linear = Table(8, 4, 3, 1f);
+        var data = new float[linear.EntryCount * 3];
+        linear.CopyTo(data);
+        var table = new HueSatMap(8, 4, 3, data) { ValueEncoding = ProfileTableEncoding.Srgb };
+        var s = new RenderSettings(Look: new CreativeLook("Test", table, null));
+        Assert.False(new GpuRenderBackend(gpu.Pipeline).CanRender(Negative(Profile(withCurve: true)), s));
+    }
+
+    [Theory]
     [InlineData(0.58)]
     [InlineData(-0.75)]
     public void Gpu_matches_cpu_with_a_render_exposure(double ev)

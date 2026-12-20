@@ -197,6 +197,9 @@ static class Cli
         /// <summary>-xmp-exposure: add the file's Lightroom crs:Exposure2012 to the render exposure.</summary>
         public bool XmpExposure { get; set; }
 
+        /// <summary>-xmp-look: apply the file's Lightroom look (crs:Look table and tone curve; not native).</summary>
+        public bool XmpLook { get; set; }
+
         /// <summary>Build the <see cref="DngHost"/> that carries these options into the SDK.</summary>
         public DngHost CreateHost() => new() { MaxThreads = Threads };
     }
@@ -221,6 +224,9 @@ static class Cli
                     break;
                 case "-xmp-exposure":
                     opts.XmpExposure = true;
+                    break;
+                case "-xmp-look":
+                    opts.XmpLook = true;
                     break;
                 case "-profile":
                     if (i + 1 >= args.Length)
@@ -404,7 +410,16 @@ static class Cli
         Console.WriteLine("  Decoding and linearizing ...");
         var prepared = DngRenderer.Prepare(stream, container, registry, host, timer.Lap);
         double exposure = opts.Exposure + (opts.XmpExposure ? prepared.XmpExposure2012 ?? 0.0 : 0.0);
-        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure);
+        CreativeLook? look = null;
+        if (opts.XmpLook)
+        {
+            look = CreativeLook.FromXmp(prepared.Xmp.Span, DngSharp.Dng.Sdk.Imaging.Profile.XmpLook.DefaultSearchDirectories);
+            if (look is null)
+                Console.WriteLine("  (no Lightroom look in the file)");
+            else
+                Console.WriteLine($"  (look \"{look.Name}\": table {(look.Table is not null ? "applied" : look.MissingTableDigest is { } d ? $"{d} not found" : "none")}, curve {(look.ToneCurve is not null ? "applied" : "none")})");
+        }
+        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure, Look: look);
         if (exposure != 0.0)
             Console.WriteLine($"  (render exposure {exposure:+0.00;-0.00} EV)");
         if (prepared.MaskWarning is { } maskWarning)

@@ -33,6 +33,7 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="GainOffsetY">Absolute position of the render window's row 0 in the uncropped frame.</param>
 /// <param name="RgbTables">Masked RGB tables (from <c>MaskedRgbTablesApplier.GpuPlan</c>), applied after the tone curve. Null means none.</param>
 /// <param name="LookTable">Profile look table (linear encoding), applied after exposure and before the tone curve in native SDR order. Null means none.</param>
+/// <param name="CreativeLookTable">Creative look table (linear encoding; render option, not native), applied right after <paramref name="LookTable"/>. Null means none.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
@@ -49,7 +50,8 @@ public sealed record GpuRenderParams(
     int GainOffsetX = 0,
     int GainOffsetY = 0,
     MaskedRgbTablesGpuPlan? RgbTables = null,
-    HueSatMap? LookTable = null);
+    HueSatMap? LookTable = null,
+    HueSatMap? CreativeLookTable = null);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -490,6 +492,20 @@ public sealed class GpuRenderPipeline : IDisposable
             p.LookValDivisions = look.ValDivisions;
             lookTable = new float[look.EntryCount * 3];
             look.CopyTo(lookTable);
+        }
+        if (render.CreativeLookTable is { } creative)
+        {
+            if (creative.ValueEncoding != ProfileTableEncoding.Linear)
+                throw new NotSupportedException("The GPU creative look table supports linear encoding only.");
+            p.HasCreative = 1;
+            p.CreativeHueDivisions = creative.HueDivisions;
+            p.CreativeSatDivisions = creative.SatDivisions;
+            p.CreativeValDivisions = creative.ValDivisions;
+            p.CreativeOffset = lookTable.Length;
+            var both = new float[lookTable.Length + creative.EntryCount * 3];
+            lookTable.CopyTo(both, 0);
+            creative.CopyTo(both.AsSpan(lookTable.Length));
+            lookTable = both;
         }
 
         // Gain table map: the decoded entries, with the frame and offsets the CPU applier uses.
