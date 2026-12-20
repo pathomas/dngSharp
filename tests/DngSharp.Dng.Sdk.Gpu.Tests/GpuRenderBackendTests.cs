@@ -396,6 +396,24 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         Assert.True(MaxDifference(cpu, new CpuRenderBackend().RenderRgb8(n, new RenderSettings(Exposure: -1.5))) > 5);
     }
 
+    /// <summary>
+    /// A gain map runs on ProPhoto before exposure; with recovery its result above 1 must survive to the exposure
+    /// (not be clipped per channel), on the CPU and the GPU alike.
+    /// </summary>
+    [Fact]
+    public void Recovered_highlights_survive_a_gain_map()
+    {
+        var profile = Profile(withCurve: true);
+        profile.SetGainMap(GainTableSource.Ifd0, GainMapFixture());
+        var n = Negative(profile);
+        var s = new RenderSettings(Exposure: -2.0, LinearNegativeExposure: true, RecoverHighlights: true);
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var clipped = new CpuRenderBackend().RenderRgb8(n, s with { RecoverHighlights = false });
+        Assert.True(cpu.Max() > clipped.Max() + 20, $"recovered {cpu.Max()} clipped {clipped.Max()}");
+        var dev = new GpuRenderBackend(gpu.Pipeline).RenderRgb8(n, s);
+        Assert.True(MaxDifference(cpu, dev) <= 2, $"max code difference {MaxDifference(cpu, dev)}");
+    }
+
     [Theory]
     [InlineData(1.0, false)]
     [InlineData(-1.5, true)]

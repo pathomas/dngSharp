@@ -66,6 +66,67 @@ public class HighlightRecoveryTests
         Assert.Equal(0.85, b, 12);
     }
 
+    /// <summary>
+    /// A saturated channel is at least what native keeps (its value clipped at the camera white): a sodium lamp, a
+    /// yellow flower and a red sunset must not go dark or change which channel leads.
+    /// </summary>
+    [Theory]
+    [InlineData(1.0, 1.0, 0.02)]
+    [InlineData(0.5, 1.0, 0.1)]
+    [InlineData(1.0, 0.6, 0.1)]
+    [InlineData(1.0, 1.0, 1.0)]
+    public void A_saturated_channel_never_drops_below_the_native_clip(double r0, double g0, double b0)
+    {
+        var (r, g, b) = Rebuild(r0, g0, b0);
+        Assert.True(r >= System.Math.Min(r0, Wr) - 1e-9, $"red {r}");
+        Assert.True(g >= System.Math.Min(g0, Wg) - 1e-9, $"green {g}");
+        Assert.True(b >= System.Math.Min(b0, Wb) - 1e-9, $"blue {b}");
+    }
+
+    /// <summary>Each channel in turn is the last to saturate: no step as it does (a ring around clipped areas).</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void Saturating_the_last_channel_has_no_step(int channel)
+    {
+        double[] w = [Wr, Wg, Wb];
+        double[] prev = [];
+        for (double v = 0.95; v <= 1.0; v += 0.0005)
+        {
+            double[] c = [1.0, 1.0, 1.0];
+            c[channel] = v;
+            var (r, g, b) = Rebuild(c[0], c[1], c[2]);
+            double[] u = [r / w[0], g / w[1], b / w[2]];
+            if (prev.Length > 0)
+                for (int k = 0; k < 3; k++)
+                    Assert.True(System.Math.Abs(u[k] - prev[k]) < 0.03, $"channel {channel} at {v}: {prev[k]} -> {u[k]}");
+            prev = u;
+        }
+    }
+
+    /// <summary>
+    /// With recovery, ProPhoto values above 1 reach a 3-D HueSatMap; its value axis must not extrapolate past the
+    /// last division.
+    /// </summary>
+    [Fact]
+    public void A_three_d_table_does_not_extrapolate_above_one()
+    {
+        var data = new float[8 * 4 * 3 * 3];
+        for (int vi = 0; vi < 3; vi++)
+            for (int i = 0; i < 8 * 4; i++)
+            {
+                int e = (vi * 8 * 4 + i) * 3;
+                data[e] = 0f;
+                data[e + 1] = 1f;
+                data[e + 2] = 1f + 0.5f * vi;
+            }
+        var table = new HueSatMap(8, 4, 3, data);
+        double r = 3.0, g = 1.5, b = 0.75;
+        table.Apply(ref r, ref g, ref b);
+        Assert.Equal(6.0, r, 6);
+    }
+
     [Theory]
     [InlineData(0.4, 0.8999, 0.85, 0.4, 0.9001, 0.85)]
     [InlineData(1.0, 1.0, 0.989, 1.0, 1.0, 0.991)]

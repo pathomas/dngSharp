@@ -114,13 +114,14 @@ public sealed class PreparedNegative
 /// </param>
 /// <param name="LinearNegativeExposure">
 /// Not native: a negative total exposure darkens linearly (the ramp's white moves to 2^-exposure; no negative-exposure
-/// tone), instead of native's tone, which keeps white at white. Values are still clipped at the camera white first, so
-/// nothing above white is recovered and clipped highlights stay neutral. False is native's render.
+/// tone), instead of native's tone, which keeps white at white. Values are still clipped at the camera white first
+/// unless <paramref name="RecoverHighlights"/> is also set. False is native's render.
 /// </param>
 /// <param name="RecoverHighlights">
 /// Not native: instead of clipping camera values at the camera white, keep every channel that is not saturated in the
 /// file, rebuild saturated ones from the others, and roll highlights off softly after exposure
-/// (<see cref="HighlightRecovery"/>). False is native's render.
+/// (<see cref="HighlightRecovery"/>). The shoulder also darkens unclipped values above 0.8 slightly. SDR only: ignored for
+/// HDR profiles. False is native's render.
 /// </param>
 /// <param name="Look">A Lightroom creative look to apply (not native; see <see cref="CreativeLook"/>). Null is native's render.</param>
 public sealed record RenderSettings(

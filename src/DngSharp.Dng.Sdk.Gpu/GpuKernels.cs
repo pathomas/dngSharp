@@ -703,9 +703,11 @@ public static class GpuKernels
         float g11 = e[i11 + w0] + (e[i11 + w1] - e[i11 + w0]) * wf;
         float gain = (g00 + (g01 - g00) * xf) + ((g10 + (g11 - g10) * xf) - (g00 + (g01 - g00) * xf)) * yf;
 
-        r = XMath.Clamp(r * gain, 0f, 1f);
-        g = XMath.Clamp(g * gain, 0f, 1f);
-        b = XMath.Clamp(b * gain, 0f, 1f);
+        // Recovered highlights keep values above 1 (CPU: GainTableMapApplier with overrange).
+        float top = p.Recover != 0 ? float.MaxValue : 1f;
+        r = XMath.Clamp(r * gain, 0f, top);
+        g = XMath.Clamp(g * gain, 0f, top);
+        b = XMath.Clamp(b * gain, 0f, top);
     }
 
     /// <summary>CPU HighlightRecovery.ClipWeight.</summary>
@@ -725,11 +727,11 @@ public static class GpuKernels
             return;
         float ur = r / wr, ug = g / wg, ub = b / wb;
         float qr = 1f - tr, qg = 1f - tg, qb = 1f - tb;
-        float max = XMath.Max(ur, XMath.Max(ug, ub));
-        float estimate = (qr * ur + qg * ug + qb * ub + 1e-3f * max) / (qr + qg + qb + 1e-3f);
-        r = (ur + tr * (estimate - ur)) * wr;
-        g = (ug + tg * (estimate - ug)) * wg;
-        b = (ub + tb * (estimate - ub)) * wb;
+        float anchor = XMath.Min(tr, XMath.Min(tg, tb));
+        float estimate = (qr * ur + qg * ug + qb * ub + anchor) / (qr + qg + qb + anchor);
+        r = (ur + tr * (XMath.Max(XMath.Min(ur, 1f), estimate) - ur)) * wr;
+        g = (ug + tg * (XMath.Max(XMath.Min(ug, 1f), estimate) - ug)) * wg;
+        b = (ub + tb * (XMath.Max(XMath.Min(ub, 1f), estimate) - ub)) * wb;
     }
 
     /// <summary>CPU HighlightRecovery.Shoulder (knee 0.8).</summary>
@@ -864,7 +866,8 @@ public static class GpuKernels
             int maxValIndex0 = valDiv - 2;
             float vScaled = v * vScale;
             int vIndex0 = XMath.Clamp((int)vScaled, 0, XMath.Max(0, maxValIndex0));
-            float vFract1 = vScaled - vIndex0;
+            // No extrapolation past the last division (recovered values above 1; CPU HueSatMap.Apply).
+            float vFract1 = XMath.Clamp(vScaled - vIndex0, 0f, 1f);
             float vFract0 = 1f - vFract1;
             int vIndex1 = XMath.Min(vIndex0 + 1, valDiv - 1);
 

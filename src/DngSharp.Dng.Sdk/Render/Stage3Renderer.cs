@@ -289,7 +289,7 @@ public static class Stage3Renderer
     /// <param name="rgbTables">Masked RGB tables (RGBTables entries, background and named), applied after the tone curve on the native path.</param>
     /// <param name="creativeLookTable">Optional creative look table (<see cref="CreativeLook"/>), applied right after <paramref name="lookTable"/>.</param>
     /// <param name="cameraWhite">Per-channel camera white: camera values are clipped to it before the camera-to-ProPhoto matrix (native). Null means no clip.</param>
-    /// <param name="recoverHighlights">Not native: rebuild saturated channels instead of the camera-white clip, and a soft shoulder after exposure (<see cref="HighlightRecovery"/>). Native order only.</param>
+    /// <param name="recoverHighlights">Not native: rebuild saturated channels instead of the camera-white clip, and a soft shoulder after exposure (<see cref="HighlightRecovery"/>). SDR native order only: ignored for HDR (overrange) and the legacy order.</param>
     /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
     /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
@@ -361,7 +361,7 @@ public static class Stage3Renderer
                                                 native, lookTable, creativeLookTable, overrange,
                                                 gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
                                                 System.Math.Pow(2.0, baselineExposure), rgbTables,
-                                                cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), recoverHighlights && native, host?.MaxTileEdgePixels ?? 256);
+                                                cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), recoverHighlights && native && !overrange, host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
@@ -789,7 +789,7 @@ public static class Stage3Renderer
 
             // Gain table map: after HSV, before exposure (native order). Native-path only.
             if (toneInProPhoto && gainMap is not null)
-                GainTableMapApplier.Apply(ref pr, ref pg, ref pb, px, py, gainArea, gainExposure, gainMap, overrange);
+                GainTableMapApplier.Apply(ref pr, ref pg, ref pb, px, py, gainArea, gainExposure, gainMap, overrange || recoverHighlights);
 
             if (toneInProPhoto)
             {

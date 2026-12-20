@@ -270,7 +270,8 @@ public sealed class HueSatMap
 
             double hFract1 = hScaled - hIndex0;
             double sFract1 = sScaled - sIndex0;
-            double vFract1 = vScaled - vIndex0;
+            // No extrapolation past the last division: recovered highlights bring values above 1 here.
+            double vFract1 = System.Math.Clamp(vScaled - vIndex0, 0.0, 1.0);
             double hFract0 = 1.0 - hFract1;
             double sFract0 = 1.0 - sFract1;
             double vFract0 = 1.0 - vFract1;

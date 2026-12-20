@@ -23,15 +23,21 @@
   clipping that approximates an HDR look (highlight reconstruction / soft roll-off). Open: look amount, crs:RGBTable looks, crs:ConvertToGrayscale,
   re-rendering the CPU/GPU test sets with the new options.
 
-- `highlight-rolloff` **[parked by the user 2026-12-19; come back to it later]** — An alternative to clipping that
-  approximates what an HDR render would look like for images that are not HDR. Findings so far: the test HDR merges
-  (e.g. IMG_0908-HDR, IMG_0920-HDR) are clipped at the white level in the raw floats (max about 1.01x, 18% of green at
-  the ceiling), so there is nothing above white to recover; the look has to be reconstructed. Native clips each camera
-  channel at the camera white before the matrix, which keeps clipped areas neutral; a gain before that clip turns
-  clipped green magenta (patch kept in the session scratchpad as camera-gain.patch). Ideas: rebuild clipped channels
-  from the unclipped ones, desaturate toward white as channels near clipping, and a soft highlight shoulder instead of
-  the hard clip. Open question for the user, which decides the design: SDR output on an ordinary screen (compress the
-  highlights into range) or HDR output for an HDR display (extend them, like Lightroom's HDR output)?
+- `highlight-rolloff` **[done: 6442dcc + review fixes; SDR screen output chosen by the user]** — Opt-in
+  `RenderSettings.RecoverHighlights` / `-recover-highlights` (CPU and GPU). Finding that changed the design: in
+  IMG_0908-HDR only 3-17% of each channel is saturated in the file, but native's camera-white clip (red and blue at about
+  0.59) cuts 45-73% of pixels; that is what turned skies grey-cyan. Recovery keeps unsaturated channels, gives saturated
+  ones the white-balanced mean of the others (never below native's clip; native's neutral white once all saturate) and
+  adds a soft shoulder after exposure. Measured on the 31 files with Exposure2012 below -1.5 (linear exposure, mean dE76
+  against the reference JPEGs): 14.13 -> 9.38 (better on 31/31; native tone 24.49 -> 22.32). Areas saturated in every channel stay at native's white level, so under a large linear negative exposure they render as a flat grey band (IMG_0950-HDR horizon). Not done: HDR output (gain-map JPEG) for HDR displays.
+
+- `lightroom-basic-sliders` **[next; approach awaiting the user]** — Most of the remaining gap to the reference JPEGs is
+  Lightroom Basic-panel edits we do not apply: of 266 test files about 171 set Highlights2012, Shadows2012, Whites2012,
+  Blacks2012, Contrast2012 and Vibrance, 132 Saturation (white balance is As Shot everywhere, which we match; the
+  references are plain SDR JPEGs without a gain map). Adobe does not publish these algorithms (not in the DNG SDK), so
+  they would be approximations fitted to the references. Decided: one opt-in `-xmp-develop` flag applies exposure,
+  look, highlight recovery and the supported sliders together; the default render stays native. Open: approximate all
+  sliders fitted to the references, global sliders first, or another route (the user is thinking about it).
 
 - `extra-camera-profiles` **[low priority]** — `ExtraCameraProfiles` (0xC6F5) is not read. Sample
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a

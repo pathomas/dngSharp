@@ -20,9 +20,6 @@ public static class HighlightRecovery
     /// <summary>Linear ProPhoto value, after exposure, where the soft shoulder starts.</summary>
     public const double Knee = 0.8;
 
-    // Weight of the brightest white-balanced channel in the estimate, so that it stays continuous as the last
-    // unsaturated channel saturates.
-    private const double MaxWeight = 1e-3;
 
     /// <summary>How saturated a channel is, 0 to 1 (smoothstep from <see cref="ClipStart"/> to <see cref="ClipFull"/>).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -36,9 +33,11 @@ public static class HighlightRecovery
 
     /// <summary>
     /// Rebuild saturated channels of one camera pixel. In white-balanced units (value / camera white) a saturated channel
-    /// takes the mean of the unsaturated channels: its own value is only where the file ran out, so it says nothing about
-    /// the colour. That keeps a saturated green in a blue sky below the blue, keeps a saturated red (which saturates
-    /// higher, at about 1.7) from turning a hazy sky purple, and makes a pixel saturated in every channel neutral.
+    /// takes the mean of the unsaturated channels (moving to 1, native's neutral white, as the last one saturates), but never less than native
+    /// keeps (its value clipped at 1). Its own value above 1 is only where the file ran out, so it says nothing about the
+    /// colour: a saturated green in a blue sky stays below the blue, a saturated red (which saturates higher, at about
+    /// 1.7) does not turn a hazy sky purple, a pixel saturated in every channel is native's neutral white, and a sodium
+    /// lamp or yellow flower keeps native's colour. Assumes stage-3 1.0 is the file's clip level.
     /// Channels that are not saturated are returned unchanged, even above the camera white.
     /// </summary>
     /// <param name="r">Camera red (stage 3).</param>
@@ -56,17 +55,21 @@ public static class HighlightRecovery
 
         double ur = r / wr, ug = g / wg, ub = b / wb;
         double qr = 1.0 - tr, qg = 1.0 - tg, qb = 1.0 - tb;
-        double max = System.Math.Max(ur, System.Math.Max(ug, ub));
-        double estimate = (qr * ur + qg * ug + qb * ub + MaxWeight * max) / (qr + qg + qb + MaxWeight);
+        // A pixel saturated in every channel has one raw value whichever channel saturated last, so its output must be
+        // one fixed level: native's, neutral at the camera white (1 white-balanced). The estimate leans on that anchor by
+        // how saturated the least saturated channel is, so the hand-over runs across the saturation band, not as a step.
+        double anchor = System.Math.Min(tr, System.Math.Min(tg, tb));
+        double estimate = (qr * ur + qg * ug + qb * ub + anchor) / (qr + qg + qb + anchor);
 
-        r = (ur + tr * (estimate - ur)) * wr;
-        g = (ug + tg * (estimate - ug)) * wg;
-        b = (ub + tb * (estimate - ub)) * wb;
+        r = (ur + tr * (System.Math.Max(System.Math.Min(ur, 1.0), estimate) - ur)) * wr;
+        g = (ug + tg * (System.Math.Max(System.Math.Min(ug, 1.0), estimate) - ug)) * wg;
+        b = (ub + tb * (System.Math.Max(System.Math.Min(ub, 1.0), estimate) - ub)) * wb;
     }
 
     /// <summary>
     /// Soft highlight shoulder on a linear RGB triple after exposure: the largest channel above <see cref="Knee"/> is
     /// compressed toward 1 (tanh), the others scale with it to keep the hue, and colours far above 1 fade to white.
+    /// It also darkens unclipped values from the knee up (1.0 becomes about 0.95; the output reaches 1 near 3).
     /// </summary>
     /// <param name="r">Red.</param>
     /// <param name="g">Green.</param>
