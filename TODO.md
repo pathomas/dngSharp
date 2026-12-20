@@ -17,9 +17,12 @@
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a
   caller that asks for a non-default profile needs this. Add it when such a caller exists.
 
-- `dng-backward-version-wiring` — `DngBackwardVersion.Compute` is called from nothing in `src`,
-  and `HasRgbTables`/`HasSemanticMask` are set nowhere. The 1.6 rule holds only in tests. The
-  copier raises the version itself. Wire the rule into the writers, or remove it.
+- `dng-backward-version-helper` **[decision for the user]** — `DngBackwardVersion.Compute` maps
+  profile and metadata features (masks, RGB tables, third illuminant, HDR, depth maps) to
+  DNGBackwardVersion. Native raises DNGVersion for those, and DNGBackwardVersion only for pixel and
+  opcode encoding. Nothing in the SDK calls it; the copier now applies native's DNGVersion rules
+  itself (`16aee71`). It is public API in the published package: remove it, or rewrite it to
+  native's backward-version rules.
 - `mask-crop-alignment-test` — The plan's G9 crop-alignment test is still open: no test renders
   a cropped image with masks and compares it with the uncropped one. Add it with a DefaultCrop
   fixture.
@@ -186,6 +189,7 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `golden-missing-not-listed` | Samples without a golden or source are not listed; `DNG_GOLDEN_REQUIRED=1` lists all and fails them; a clean checkout gets one "(no goldens present)" case (plan Task 1, this commit) |
 | `copier-camera-gains` | `DngCopier.Copy` writes white-balance gains as AnalogBalance and AsShotNeutral divided by the gains (`141fe56`). Review fixes: `ProfileEdits.ApplyGains` is normalised to the camera white, as a written DNG renders (`5d74f36`); tags native ignores are handled as native does, and CFA in IFD 0 counts its colours (`feb1287`). Native check `GoldenCopierGainTests` (`48bf5c4`): sample 04 with gains (1.1, 1, 0.95), mean dE 0.003, p99 0.000, max 1.102; without the gains 6.196. Plan 2026-12-19 Task 1. |
 | `copier-extra-camera-profiles` | The copier failed on any DNG with ExtraCameraProfiles (it read each block as a plain IFD). Each block is now copied verbatim with its pointer relocated, as native's `ParseExtended` lays it out (`d78fca1`). Found while writing Task 1's fixture. |
+| `copier-dng-version` | A copy with a replacement profile raises DNGVersion as native's writer does: 1.7 for a gain table map, RGB tables or an HDR profile (`Uses_1_7_Features`), 1.6 for a triple illuminant (`Uses_1_6_Features`); DNGBackwardVersion is kept (`16aee71`). Replaces plan Task 3, whose premise (raise DNGBackwardVersion) did not match native. Review fixes to the white-balance reader and copier (native count and colour-plane checks, negative neutral entries, whole-file golden check): `855593b`, `34b140d`. |
 | `orientation-parity` | The CLI turns its outputs upright and writes no Orientation tag, as native `dng_validate` does (`finalImage->Rotate`); `DngRenderer.RenderRgb8` stays in stored order (plan D1). `OrientedImage.Rotate` ports `dng_simple_image::Rotate` (`4a5b09e`). Native check over eight fixtures (`tests/golden/21_orientation_1..8`): mean dE 0.009, p99 0.265, sizes swapped for 5–8 as native. Review fix: `-webp -hdr` passed planar data as interleaved and was scrambled at any orientation (`ca40bcd`). Plan 2026-12-19 Task 2. |
 | `white-balance-review-fixes` | Review of the copier gain work: native reads AnalogBalance, AsShotNeutral and AsShotWhiteXY of any numeric type, clears a non-positive AnalogBalance and prefers the neutral over AsShotWhiteXY; the copier (`f14cf7c`) and the reader (`9f6ba85`) now do the same, with `TiffValues.ToReal64` porting `TagValue_real64`. Copier plane count from ColorMatrix1 (`f14cf7c`). HueSatMap edge cases follow native `HueSatMapForWhite_Dual` (`07ee63e`). Benchmarks use the render's HueSatMap temperature (`53a6cc8`). The copier-gain golden now checks the copier still writes the captured file and pins mean 0.1 / p99 0.5; without the exposure factor it fails at 1.131 (`06e0361`). |
 | `huesatmap-render-white` | The render blended dual-illuminant HueSatMaps at a fixed 6500 K for every file with AsShotNeutral (`EstimateAsShotKelvin` built a negative with no profiles). It now uses the temperature of the render's white, as native `HueSatMapForWhite` does (`4abdf75`). Samples 12 and 13: mean dE 0.318 → 0.022, p99 0.935 → 0.595. Found in review of `141fe56`. |

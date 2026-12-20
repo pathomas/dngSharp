@@ -108,6 +108,13 @@ A camera-space gain `g` on the raw values is the same image as the unscaled raw 
 
 ## Task 3: `dng-backward-version-wiring`
 
+**Correction (2026-12-19, after Step 1):** the premise below is wrong. Native never raises DNGBackwardVersion
+for profile or metadata features; it raises DNGVersion for them (`Uses_1_6_Features`, `Uses_1_7_Features`)
+and DNGBackwardVersion only for pixel and opcode encoding, which a copy keeps. Done instead: the copier raises
+DNGVersion for a replacement profile as native does (`16aee71`). `DngBackwardVersion.Compute` encodes the wrong
+mapping and is unused; removing or rewriting it is a decision for the user (public API). Steps 2–3 as written
+were not carried out.
+
 **Files:** Modify `src/DngSharp.Dng.Sdk/Writer/DngCopier.cs`, `src/DngSharp.Dng.Sdk/Writer/DngBackwardVersion.cs`; Test `tests/DngSharp.Dng.Sdk.Tests/Writer/DngCopierTests.cs`.
 
 - [ ] **Step 1:** Read how native sets `DNGBackwardVersion` (`dng_image_writer.cpp`, the `dngBackwardVersion` block in `WriteDNGWithMetadata`) and list which inputs the copier can know from the source IFDs and the replacement profile.
