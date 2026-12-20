@@ -23,6 +23,7 @@ bool bigEndian = false;
 bool goldenOpcodes = false;
 bool goldenOutOfGamut = false;
 bool goldenRgbTables = false;
+bool goldenCopierGains = false;
 
 for (int i = 0; i < args.Length; i++)
 {
@@ -42,6 +43,9 @@ for (int i = 0; i < args.Length; i++)
             break;
         case "--golden-rgbtables":
             goldenRgbTables = true;
+            break;
+        case "--golden-copier-gains":
+            goldenCopierGains = true;
             break;
         case "--size":
             while (i + 1 < args.Length && int.TryParse(args[i + 1], out int size))
@@ -69,6 +73,12 @@ if (goldenOpcodes)
 if (goldenOutOfGamut)
 {
     WriteGoldenOutOfGamutFixture();
+    return 0;
+}
+
+if (goldenCopierGains)
+{
+    WriteGoldenCopierGainsFixture();
     return 0;
 }
 
@@ -220,6 +230,30 @@ static void WriteGoldenOutOfGamutFixture()
     string dngPath = Path.Combine(dir, "sample.dng");
     File.WriteAllBytes(dngPath, dng);
     Console.WriteLine($"wrote {dngPath} ({dng.Length} bytes)");
+}
+
+// ── Golden copier-gain fixture (--golden-copier-gains) ──────────────────
+//
+// Sample 04 copied with DngCopier and camera gains (1.1, 1, 0.95): AnalogBalance and AsShotNeutral
+// divided by the gains, pixels unchanged. GoldenCopierGainTests compares native's render of this copy
+// with the managed render of sample 04 with the same gains applied to its Stage 3 image. Written to
+// tests/golden/20_copier_gains/sample.dng; capture native with
+//   dng_validate -tif tests\golden\20_copier_gains\rendered.tif tests\golden\20_copier_gains\sample.dng
+static void WriteGoldenCopierGainsFixture()
+{
+    string repoRoot = FindRepoRoot();
+    string source = Path.Combine(repoRoot, "dng_sdk_1_7_1", "sample_files", "04_PGTM2_per_profile.dng");
+    string dir = Path.Combine(repoRoot, "tests", "golden", "20_copier_gains");
+    Directory.CreateDirectory(dir);
+
+    using var src = DngSharp.Dng.Sdk.IO.DngFileStream.OpenRead(source);
+    var container = DngSharp.Dng.Sdk.Container.DngContainer.Parse(src);
+    string dngPath = Path.Combine(dir, "sample.dng");
+    using (var file = File.Create(dngPath))
+    using (var dest = new DngSharp.Dng.Sdk.IO.DngStream(file, container.Header.BigEndian, leaveOpen: false))
+        DngCopier.Copy(src, container, dest, replaceProfile: null,
+            cameraGains: DngSharp.Dng.Sdk.Math.DngVector.Of(1.1, 1.0, 0.95));
+    Console.WriteLine($"wrote {dngPath} ({new FileInfo(dngPath).Length} bytes)");
 }
 
 // ── Golden RGB-table fixtures (--golden-rgbtables) ──────────────────────
