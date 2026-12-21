@@ -1,3 +1,4 @@
+using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Imaging;
 using DngSharp.Dng.Sdk.Imaging.Raw;
 using DngSharp.Dng.Sdk.Math;
@@ -22,13 +23,37 @@ namespace DngSharp.Dng.Sdk.Gpu;
 /// <param name="ToneCurve">Optional <c>ProfileToneCurve</c> control points. Applied in
 /// the render step and — mirroring the CPU pipeline — again by the SDR tone-map step.</param>
 /// <param name="ToneMapToSdr">Run the HDR→SDR tone map (false = HDR/linear output).</param>
+/// <param name="NativeSdrTone">Apply the tone curve in native SDR order (ProPhoto, hue-preserving). False keeps the legacy per-channel order that Stage3Renderer uses by default.</param>
+/// <param name="Ramp">Exposure ramp (native dng_function_exposure_ramp); replaces the plain exposure scale when set.</param>
+/// <param name="ExposureTone">Negative-exposure darkening applied inside the tone chain.</param>
+/// <param name="CameraWhite">Camera white per channel; camera values are clipped to it before the matrix (native). Null means no clip.</param>
+/// <param name="GainMap">Gain table map (ProfileGainTableMap), applied after the HueSatMap and before exposure. Null means none.</param>
+/// <param name="GainFrame">The map's frame: the uncropped Stage 3 bounds, in absolute coordinates. Required with <paramref name="GainMap"/>.</param>
+/// <param name="GainOffsetX">Absolute position of the render window's column 0 in the uncropped frame.</param>
+/// <param name="GainOffsetY">Absolute position of the render window's row 0 in the uncropped frame.</param>
+/// <param name="RgbTables">Masked RGB tables (from <c>MaskedRgbTablesApplier.GpuPlan</c>), applied after the tone curve. Null means none.</param>
+/// <param name="LookTable">Profile look table (linear encoding), applied after exposure and before the tone curve in native SDR order. Null means none.</param>
+/// <param name="RecoverHighlights">Highlight recovery (render option, not native; CPU HighlightRecovery). Native SDR order only.</param>
+/// <param name="CreativeLookTable">Creative look table (linear encoding; render option, not native), applied right after <paramref name="LookTable"/>. Null means none.</param>
 public sealed record GpuRenderParams(
     DngMatrix CameraToXyzD50,
     double BaselineExposure = 0.0,
     OutputColorSpace ColorSpace = OutputColorSpace.Srgb,
     HueSatMap? HueSatMap = null,
     (double Input, double Output)[]? ToneCurve = null,
-    bool ToneMapToSdr = true);
+    bool ToneMapToSdr = true,
+    bool NativeSdrTone = false,
+    ExposureRamp? Ramp = null,
+    ExposureTone? ExposureTone = null,
+    DngVector? CameraWhite = null,
+    GainTableMap? GainMap = null,
+    DngRect? GainFrame = null,
+    int GainOffsetX = 0,
+    int GainOffsetY = 0,
+    MaskedRgbTablesGpuPlan? RgbTables = null,
+    HueSatMap? LookTable = null,
+    HueSatMap? CreativeLookTable = null,
+    bool RecoverHighlights = false);
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -53,7 +78,7 @@ public sealed class GpuRenderPipeline : IDisposable
         ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams> _linearize;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams> _demosaic;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-        ArrayView<float>, RenderParams> _render;
+        ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams> _render;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams> _toneMap;
     private readonly Action<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams> _gamma;
 
@@ -76,7 +101,7 @@ public sealed class GpuRenderPipeline : IDisposable
             ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, LinearizeParams>(GpuKernels.Linearize);
         _demosaic = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, DemosaicParams>(GpuKernels.Demosaic);
         _render = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>,
-            ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
+            ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, ArrayView<float>, RenderParams>(GpuKernels.Render);
         _toneMap = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<float>, ArrayView<float>, PlanarParams>(GpuKernels.ToneMap);
         _gamma = _acc.LoadAutoGroupedStreamKernel<Index1D, ArrayView<float>, ArrayView<byte>, PlanarParams>(GpuKernels.GammaQuantize);
     }
@@ -84,7 +109,12 @@ public sealed class GpuRenderPipeline : IDisposable
     // ── Resident end-to-end path ──────────────────────────────────────────────
 
     /// <summary>
-    /// Stage 1 → interleaved SDR RGB8 entirely on device. Returns
+    /// Stage 1 → interleaved SDR RGB8 entirely on device. This implements the
+    /// <c>Stage3Renderer</c> chain only: it does not apply the exposure ramp or
+    /// Adobe's default ACR3 tone curve that <c>DngRenderer</c> uses for SDR output,
+    /// so its SDR output differs from <c>DngRenderer</c>'s, which uses the ramp and the default curve.
+    /// Use the CPU renderer for DngRenderer-equivalent output.
+    /// Returns
     /// <c>crop.W × crop.H × 3</c> bytes (crop defaults to the full image).
     /// </summary>
     public byte[] RenderToRgb8(
@@ -133,7 +163,6 @@ public sealed class GpuRenderPipeline : IDisposable
             LastPeakDeviceBytes = System.Math.Max(peak, stage3.LengthInBytes + rgb.LengthInBytes + rgb8.LengthInBytes);
 
             RenderOnDevice(stage3.View, w, h, cropRect.L - stage1.Bounds.L, cropRect.T - stage1.Bounds.T, cw, ch, render, rgb.View);
-            if (render.ToneMapToSdr) ToneMapOnDevice(rgb.View, cw * ch, render.ToneCurve);
             _gamma(cw * ch, rgb.View, rgb8.View, new PlanarParams { PixelCount = cw * ch });
             _acc.Synchronize();
 
@@ -316,6 +345,69 @@ public sealed class GpuRenderPipeline : IDisposable
         }
     }
 
+    /// <summary>
+    /// Packs the masked RGB tables for the kernel: all samples concatenated, one metadata record per
+    /// table (<see cref="GpuKernels.RgbMetaStride"/> floats, the offsets are the GpuKernels.RgbMeta* constants),
+    /// and one mask plane per masked entry on the mask grid.
+    /// </summary>
+    private static void PackRgbTables(MaskedRgbTablesGpuPlan plan, DngRect frame, ref RenderParams p,
+        out float[] samples, out float[] meta, out float[] masks)
+    {
+        int count = plan.Entries.Count;
+        int stride = GpuKernels.RgbMetaStride;
+        int planeSize = plan.Width * plan.Height;
+
+        int totalSamples = 0;
+        int planes = 0;
+        foreach (var e in plan.Entries)
+        {
+            totalSamples += e.Table.Samples.Length;
+            if (e.Mask is not null) planes++;
+        }
+        samples = new float[totalSamples];
+        meta = new float[count * stride];
+        masks = new float[planes * planeSize];
+
+        int soff = 0, plane = 0;
+        for (int i = 0; i < count; i++)
+        {
+            var e = plan.Entries[i];
+            var t = e.Table;
+            Array.Copy(t.Samples, 0, samples, soff, t.Samples.Length);
+
+            int mb = i * stride;
+            meta[mb + GpuKernels.RgbMetaDivisions] = t.Divisions;
+            meta[mb + GpuKernels.RgbMetaSampleOffset] = soff;
+            meta[mb + GpuKernels.RgbMetaGamma] = t.GammaKind;
+            meta[mb + GpuKernels.RgbMetaHasEncode] = t.HasEncode ? 1f : 0f;
+            for (int k = 0; k < 9; k++)
+            {
+                meta[mb + GpuKernels.RgbMetaEncode + k] = (float)t.Encode[k];
+                meta[mb + GpuKernels.RgbMetaDecode + k] = (float)t.Decode[k];
+            }
+            meta[mb + GpuKernels.RgbMetaHasDecode] = t.HasDecode ? 1f : 0f;
+            meta[mb + GpuKernels.RgbMetaExtendGamut] = t.ExtendGamut ? 1f : 0f;
+            meta[mb + GpuKernels.RgbMetaBackground] = e.Mask is null ? 1f : 0f;
+            meta[mb + GpuKernels.RgbMetaMaskPlane] = -1f;
+
+            if (e.Mask is { } mask)
+            {
+                Array.Copy(mask, 0, masks, plane * planeSize, planeSize);
+                meta[mb + GpuKernels.RgbMetaMaskPlane] = plane;
+                plane++;
+            }
+            soff += t.Samples.Length;
+        }
+
+        p.HasRgb = 1;
+        p.RgbSequential = plan.Sequential ? 1 : 0;
+        p.RgbCount = count;
+        p.RgbFrameTop = (int)frame.T;
+        p.RgbFrameLeft = (int)frame.L;
+        p.RgbWidth = plan.Width;
+        p.RgbHeight = plan.Height;
+    }
+
     private void RenderOnDevice(
         ArrayView<float> stage3, int srcW, int srcH, int cropL, int cropT, int cropW, int cropH,
         GpuRenderParams render, ArrayView<float> dst)
@@ -331,15 +423,43 @@ public sealed class GpuRenderPipeline : IDisposable
             ExposureScale = (float)System.Math.Pow(2.0, render.BaselineExposure),
         };
 
+        if (render.Ramp is { } ramp)
+        {
+            p.HasRamp = 1;
+            p.RampBlack = (float)ramp.Black;
+            p.RampRadius = (float)ramp.Radius;
+            p.RampQScale = (float)ramp.QScale;
+            p.RampSlope = (float)ramp.Slope;
+            p.RampOverrange = ramp.SupportOverrange ? 1 : 0;
+        }
+        if (render.ExposureTone is { } tone)
+        {
+            p.ToneNop = tone.IsNop ? 1 : 0;
+            p.ToneSlope = (float)tone.Slope;
+            p.ToneA = (float)tone.A;
+            p.ToneB = (float)tone.B;
+            p.ToneC = (float)tone.C;
+        }
+        else
+        {
+            p.ToneNop = 1;
+        }
+
         DngMatrix a, b;
+        // Split at ProPhoto whenever a HueSatMap or tone curve is present, so the
+        // tone curve runs in ProPhoto as on the CPU path.
         if (render.HueSatMap is { } hsm)
+        {
+            p.HueDivisions = hsm.HueDivisions;
+            p.SatDivisions = hsm.SatDivisions;
+            p.ValDivisions = hsm.ValDivisions;
+        }
+        if (render.HueSatMap is not null || render.NativeSdrTone)
         {
             a = Stage3Renderer.CameraToOutputSpace(render.CameraToXyzD50, OutputColorSpace.ProPhotoRgb);
             b = Stage3Renderer.ProPhotoToOutputSpace(render.ColorSpace);
             p.HasHueSatMap = 1;
-            p.HueDivisions = hsm.HueDivisions;
-            p.SatDivisions = hsm.SatDivisions;
-            p.ValDivisions = hsm.ValDivisions;
+            p.NativeTone = render.NativeSdrTone ? 1 : 0;
         }
         else
         {
@@ -350,6 +470,9 @@ public sealed class GpuRenderPipeline : IDisposable
         p.A00 = (float)a[0, 0]; p.A01 = (float)a[0, 1]; p.A02 = (float)a[0, 2];
         p.A10 = (float)a[1, 0]; p.A11 = (float)a[1, 1]; p.A12 = (float)a[1, 2];
         p.A20 = (float)a[2, 0]; p.A21 = (float)a[2, 1]; p.A22 = (float)a[2, 2];
+        var cw = render.CameraWhite ?? DngVector.Of(1.0, 1.0, 1.0);
+        p.ClipR = (float)cw[0]; p.ClipG = (float)cw[1]; p.ClipB = (float)cw[2];
+        p.Recover = render.RecoverHighlights && render.NativeSdrTone ? 1 : 0;
         p.B00 = (float)b[0, 0]; p.B01 = (float)b[0, 1]; p.B02 = (float)b[0, 2];
         p.B10 = (float)b[1, 0]; p.B11 = (float)b[1, 1]; p.B12 = (float)b[1, 2];
         p.B20 = (float)b[2, 0]; p.B21 = (float)b[2, 1]; p.B22 = (float)b[2, 2];
@@ -361,12 +484,83 @@ public sealed class GpuRenderPipeline : IDisposable
             map.CopyTo(table);
         }
 
+        float[] lookTable = [];
+        if (render.LookTable is { } look)
+        {
+            if (look.ValueEncoding != ProfileTableEncoding.Linear)
+                throw new NotSupportedException("The GPU look table supports linear encoding only.");
+            p.HasLook = 1;
+            p.LookHueDivisions = look.HueDivisions;
+            p.LookSatDivisions = look.SatDivisions;
+            p.LookValDivisions = look.ValDivisions;
+            lookTable = new float[look.EntryCount * 3];
+            look.CopyTo(lookTable);
+        }
+        if (render.CreativeLookTable is { } creative)
+        {
+            if (creative.ValueEncoding != ProfileTableEncoding.Linear)
+                throw new NotSupportedException("The GPU creative look table supports linear encoding only.");
+            p.HasCreative = 1;
+            p.CreativeHueDivisions = creative.HueDivisions;
+            p.CreativeSatDivisions = creative.SatDivisions;
+            p.CreativeValDivisions = creative.ValDivisions;
+            p.CreativeOffset = lookTable.Length;
+            var both = new float[lookTable.Length + creative.EntryCount * 3];
+            lookTable.CopyTo(both, 0);
+            creative.CopyTo(both.AsSpan(lookTable.Length));
+            lookTable = both;
+        }
+
+        // Gain table map: the decoded entries, with the frame and offsets the CPU applier uses.
+        float[] gainEntries = [];
+        if (render.GainMap is { } gm)
+        {
+            p.HasGain = 1;
+            p.GainPointsV = gm.PointsV;
+            p.GainPointsH = gm.PointsH;
+            p.GainTables = gm.NumTablePoints;
+            p.GainSpacingV = (float)gm.SpacingV;
+            p.GainSpacingH = (float)gm.SpacingH;
+            p.GainOriginV = (float)gm.OriginV;
+            p.GainOriginH = (float)gm.OriginH;
+            p.GainGamma = gm.Gamma;
+            var w = gm.InputWeights;
+            p.GainW0 = w[0]; p.GainW1 = w[1]; p.GainW2 = w[2]; p.GainW3 = w[3]; p.GainW4 = w[4];
+            var frame = render.GainFrame ?? new DngRect(0, 0, srcH, srcW);
+            p.GainFrameTop = frame.T;
+            p.GainFrameLeft = frame.L;
+            p.GainFrameHeight = frame.H;
+            p.GainFrameWidth = frame.W;
+
+            gainEntries = new float[gm.PointsV * gm.PointsH * gm.NumTablePoints];
+            for (int v = 0; v < gm.PointsV; v++)
+                for (int h = 0; h < gm.PointsH; h++)
+                    for (int t = 0; t < gm.NumTablePoints; t++)
+                        gainEntries[(v * gm.PointsH + h) * gm.NumTablePoints + t] = gm.Entry(v, h, t);
+        }
+
+        // The render window's position in the uncropped frame. The RGB-table masks need it as well as the gain map,
+        // so it is set whether or not there is a gain map (it was set only with one, which moved the masks by the
+        // ActiveArea origin when a file had RGB tables and no gain map).
+        p.GainOffsetX = render.GainOffsetX;
+        p.GainOffsetY = render.GainOffsetY;
+
         var (cin, cout) = SplitCurve(render.ToneCurve);
         using var tableBuf = UploadArray(table);
         using var cinBuf = UploadArray(cin);
         using var coutBuf = UploadArray(cout);
+        using var gainBuf = UploadArray(gainEntries);
 
-        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, p);
+        // Masked RGB tables: samples, per-table metadata and mask planes, on the mask grid (the uncropped frame).
+        float[] rgbSamples = [], rgbMeta = [], rgbMasks = [];
+        if (render.RgbTables is { } rgb)
+            PackRgbTables(rgb, render.GainFrame ?? new DngRect(0, 0, srcH, srcW), ref p, out rgbSamples, out rgbMeta, out rgbMasks);
+        using var rgbSamplesBuf = UploadArray(rgbSamples);
+        using var rgbMetaBuf = UploadArray(rgbMeta);
+        using var rgbMasksBuf = UploadArray(rgbMasks);
+        using var lookBuf = UploadArray(lookTable);
+
+        _render(cropW * cropH, stage3, dst, tableBuf.View, cinBuf.View, coutBuf.View, gainBuf.View, rgbSamplesBuf.View, rgbMetaBuf.View, rgbMasksBuf.View, lookBuf.View, p);
         _acc.Synchronize();
     }
 

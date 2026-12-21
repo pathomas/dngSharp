@@ -58,6 +58,8 @@ static class Cli
         }
 
         var opts = ParseOptions(args);
+        if (opts.ProfilePath is { } profilePath)
+            opts.ExternalProfile = DcpProfileReader.Read(DngFileStream.OpenRead(profilePath));
         if (opts.Inputs.Count == 0)
         {
             Console.Error.WriteLine("error: no input files");
@@ -81,9 +83,9 @@ static class Cli
                 PrintSummary(container, path);
 
             if (opts.DngOutput is { } outPath)
-                RoundTripDng(stream, container, outPath);
+                RoundTripDng(stream, container, outPath, opts.ExternalProfile);
 
-            if (opts.JpegOutput is not null || opts.WebPOutput is not null || opts.TifOutput is not null)
+            if (opts.JpegOutput is not null || opts.WebPOutput is not null || opts.TifOutput is not null || opts.PngOutput is not null)
                 RenderAndSave(stream, container, opts);
 
             if (opts.Stage1Output is not null || opts.Stage2Output is not null || opts.Stage3Output is not null)
@@ -156,83 +158,15 @@ static class Cli
     }
 
     /// <summary>
-    /// Minimal -dng round-trip: read every IFD entry's payload and re-emit it
-    /// verbatim into a fresh TIFF. Demonstrates the writer end-to-end; full
-    /// fidelity (re-encoded strips, regenerated profiles, etc.) lands in
-    /// Phase 10 with the full render path.
+    /// Writes a copy of the DNG through <see cref="DngCopier"/>: every strip and tile
+    /// is kept and offsets are relocated. With <c>-profile</c>, the copy carries that
+    /// camera profile instead of the embedded one.
     /// </summary>
-    private static void RoundTripDng(DngStream stream, DngContainer container, string outPath)
+    private static void RoundTripDng(DngStream stream, DngContainer container, string outPath, DngCameraProfile? profile)
     {
-        var ifdsToWrite = new List<TiffIfdToWrite>(container.TopLevelIfds.Count);
-        foreach (var srcIfd in container.TopLevelIfds)
-            ifdsToWrite.Add(BuildIfdToWrite(stream, srcIfd));
-
         using var outFs = DngFileStream.Create(outPath);
-        new TiffWriter(container.Header.BigEndian).Write(outFs, ifdsToWrite);
-        Console.WriteLine($"  → wrote {ifdsToWrite.Count} IFD(s) to {outPath}");
-    }
-
-    /// <summary>
-    /// Recreates one IFD (and, recursively, any SubIFDs it references) for
-    /// the minimal round-trip writer: every entry's payload is re-emitted
-    /// verbatim except strip/tile offsets (the writer doesn't relocate pixel
-    /// data yet) and the SubIFDs link itself, which is rebuilt from the
-    /// recursively-converted nested IFDs so the reconstituted file preserves
-    /// the original SubIFD structure (main image, raw-to-raw sequences, etc.).
-    /// </summary>
-    private static TiffIfdToWrite BuildIfdToWrite(DngStream stream, TiffIfd srcIfd)
-    {
-        var dst = new TiffIfdToWrite();
-        foreach (var e in srcIfd.Entries.OrderBy(x => (uint)x.Tag))
-        {
-            // Strip/tile offsets are dropped: the writer would have to
-            // relocate the referenced pixel data, which means re-emitting it.
-            if (e.Tag is DngTagCode.StripOffsets or DngTagCode.TileOffsets)
-                continue;
-
-            if (e.Tag == DngTagCode.SubIFDs)
-            {
-                var nestedIfds = srcIfd.SubIfds.Select(sub => BuildIfdToWrite(stream, sub)).ToList();
-                if (nestedIfds.Count == 0) continue; // nothing to link to
-
-                dst.Entries.Add(new TiffEntryToWrite
-                {
-                    Tag = DngTagCode.SubIFDs,
-                    Type = TiffDataType.Long,
-                    Count = (uint)nestedIfds.Count,
-                    Payload = ReadOnlyMemory<byte>.Empty, // ignored — see SubIfds
-                    SubIfds = nestedIfds,
-                });
-                continue;
-            }
-
-            var bytes = e.IsInline
-                ? e.InlineValue.ToArray()
-                : ReadOutOfLineBytes(stream, e);
-
-            dst.Entries.Add(new TiffEntryToWrite
-            {
-                Tag = e.Tag,
-                Type = e.Type,
-                Count = (uint)System.Math.Min(e.Count, uint.MaxValue),
-                Payload = bytes,
-            });
-        }
-        return dst;
-    }
-
-    private static byte[] ReadOutOfLineBytes(DngStream stream, TiffIfdEntry e)
-    {
-        if (e.PayloadSize > int.MaxValue) return [];
-        var buf = new byte[(int)e.PayloadSize];
-        long saved = stream.Position;
-        try
-        {
-            stream.Position = e.ValueOffset;
-            stream.ReadExactly(buf);
-        }
-        finally { stream.Position = saved; }
-        return buf;
+        DngCopier.Copy(stream, container, outFs, profile);
+        Console.WriteLine($"  → wrote DNG copy to {outPath}" + (profile is null ? "" : " with the -profile camera profile"));
     }
 
     // -------- Argument parsing -----------------------------------------------
@@ -242,8 +176,12 @@ static class Cli
         public List<string> Inputs { get; } = [];
         public bool Verbose { get; set; }
         public string? DngOutput { get; set; }
+        public string? ProfilePath { get; set; }
+        public DngSharp.Dng.Sdk.Imaging.Profile.DngCameraProfile? ExternalProfile { get; set; }
         public string? JpegOutput { get; set; }
         public string? TifOutput { get; set; }
+        public string? PngOutput { get; set; }
+        public bool SixteenBit { get; set; }
         public string? WebPOutput { get; set; }
         public OutputColorSpace ColorSpace { get; set; } = OutputColorSpace.Srgb;
         public bool HdrMode { get; set; }
@@ -252,6 +190,21 @@ static class Cli
         public string? Stage3Output { get; set; }
         public int? Threads { get; set; }
         public bool Timing { get; set; }
+
+        /// <summary>Render exposure in stops (-exposure; native dng_render::SetExposure).</summary>
+        public double Exposure { get; set; }
+
+        /// <summary>-xmp-exposure: add the file's Lightroom crs:Exposure2012 to the render exposure.</summary>
+        public bool XmpExposure { get; set; }
+
+        /// <summary>-xmp-look: apply the file's Lightroom look (crs:Look table and tone curve; not native).</summary>
+        public bool XmpLook { get; set; }
+
+        /// <summary>-linear-exposure: a negative exposure darkens linearly, without native's white-preserving tone (not native).</summary>
+        public bool LinearNegativeExposure { get; set; }
+
+        /// <summary>-recover-highlights: rebuild saturated channels instead of native's camera-white clip, with a soft shoulder (not native).</summary>
+        public bool RecoverHighlights { get; set; }
 
         /// <summary>Build the <see cref="DngHost"/> that carries these options into the SDK.</summary>
         public DngHost CreateHost() => new() { MaxThreads = Threads };
@@ -268,6 +221,30 @@ static class Cli
                 case "-v":
                     opts.Verbose = true;
                     break;
+                case "-exposure":
+                    if (i + 1 >= args.Length
+                        || !double.TryParse(args[++i], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ev)
+                        || !double.IsFinite(ev))
+                        throw new DngException(DngError.Unknown, "-exposure requires a number of stops");
+                    opts.Exposure = ev;
+                    break;
+                case "-xmp-exposure":
+                    opts.XmpExposure = true;
+                    break;
+                case "-xmp-look":
+                    opts.XmpLook = true;
+                    break;
+                case "-linear-exposure":
+                    opts.LinearNegativeExposure = true;
+                    break;
+                case "-recover-highlights":
+                    opts.RecoverHighlights = true;
+                    break;
+                case "-profile":
+                    if (i + 1 >= args.Length)
+                        throw new DngException(DngError.Unknown, "-profile requires a .dcp path");
+                    opts.ProfilePath = args[++i];
+                    break;
                 case "-dng":
                     if (i + 1 >= args.Length)
                         throw new DngException(DngError.Unknown, "-dng requires an output path");
@@ -277,6 +254,14 @@ static class Cli
                     if (i + 1 >= args.Length)
                         throw new DngException(DngError.Unknown, "-jpeg requires an output path");
                     opts.JpegOutput = args[++i];
+                    break;
+                case "-png":
+                    if (i + 1 >= args.Length)
+                        throw new DngException(DngError.Unknown, "-png requires an output path");
+                    opts.PngOutput = args[++i];
+                    break;
+                case "-16":
+                    opts.SixteenBit = true;
                     break;
                 case "-tif":
                     if (i + 1 >= args.Length)
@@ -412,13 +397,14 @@ static class Cli
     }
 
     /// <summary>
-    /// Full render pipeline: decode strips → Stage2 linearize → Stage3 passthrough
-    /// (LinearRaw/RGB) or demosaic (CFA) → color transform → HDR tone-map or HDR WebP
-    /// → JPEG/WebP encode → write.
+    /// CLI render: prepares the negative once via <see cref="DngRenderer"/>,
+    /// then writes each requested output. The render chain itself lives in the SDK.
     /// </summary>
     private static void RenderAndSave(DngStream stream, DngContainer container, Options opts)
     {
         // Validate HDR flag usage.
+        if (opts.SixteenBit && (opts.JpegOutput is not null || opts.WebPOutput is not null || opts.PngOutput is not null))
+            throw new DngException(DngError.Unknown, "-16 applies to -tif only.");
         if (opts.HdrMode && (opts.JpegOutput is not null || opts.TifOutput is not null))
             throw new DngException(DngError.Unknown,
                 "-hdr is not supported with -jpeg/-tif: use -webp -hdr instead.");
@@ -433,150 +419,55 @@ static class Cli
         var host = opts.CreateHost();
         var timer = new StepTimer(opts.Timing);
 
-        // 1. Decode → Stage 1 (also reads linearization + mosaic from IFD).
-        Console.WriteLine("  Decoding Stage 1 ...");
-        var result = StripReader.ReadStage1(stream, container, registry, host);
-        timer.Lap("read Stage 1");
-        var photometric = result.Photometric;
-
-        // OpcodeList1 runs on the raw, unlinearized Stage-1 image, per
-        // dng_negative::ReadStage1Image.
-        var stage1Image = OpcodeList1Applier.Apply(result.Stage1, result.OpcodeList1, host);
-        timer.Lap($"OpcodeList1 ({result.OpcodeList1?.Count ?? 0} opcodes)");
-
-        // Also decode the transparency mask (if the DNG has one), so it can
-        // be composited against the rendered output below. Native always
-        // reads this alongside the main image (dng_validate.cpp's
-        // "Transparency mask read time" step) and blends masked-out pixels
-        // to the background rather than showing the raw sensor content
-        // there — the true photo boundary is frequently *tighter* than the
-        // full raw buffer (e.g. Portrait/Depth-effect captures), and the
-        // masked-out fringe can carry noisy/invalid edge pixels that
-        // otherwise show up as visible "streaking".
-        var maskImage = StripReader.ReadMaskImage(stream, container, registry, host);
-        timer.Lap("read transparency mask");
-
-        if (!Stage3Builder.CanBuild(photometric, result.Mosaic))
-            throw new DngException(DngError.NotYetImplemented,
-                $"Render not yet supported for photometric={photometric}. "
-                + "Supported today: LinearRaw, RGB, and Bayer CFA (bilinear demosaic). "
-                + "Other CFA types require Milestone B follow-up.");
-
-        // 2. Stage 2: linearize using IFD-read parameters.
-        Console.WriteLine("  Linearizing Stage 2 ...");
-        var stage2 = Stage2Builder.Build(stage1Image, result.Linearization, host);
-        timer.Lap("linearize Stage 2");
-
-        // OpcodeList2 runs on the linearized Stage-2 image, per
-        // dng_negative::BuildStage2Image.
-        stage2 = OpcodeList2Applier.Apply(stage2, result.OpcodeList2, host);
-        timer.Lap($"OpcodeList2 ({result.OpcodeList2?.Count ?? 0} opcodes)");
-
-        // 3. Stage 3: passthrough for LinearRaw/RGB; bilinear demosaic for CFA.
-        var stage3 = Stage3Builder.Build(stage2, photometric, result.Mosaic, host);
-        timer.Lap("demosaic Stage 3");
-
-        if (stage3 is not DngSharp.Dng.Sdk.Imaging.SimpleImage simpleStage3)
-            throw new DngException(DngError.Unknown, "Stage3 is not a SimpleImage — unexpected image type");
-
-        // OpcodeList3 (e.g. WarpRectilinear lens-CA correction) runs on the
-        // demosaiced Stage-3 image, per dng_negative::BuildStage3Image.
-        simpleStage3 = OpcodeList3Applier.Apply(simpleStage3, result.OpcodeList3, host);
-        timer.Lap($"OpcodeList3 ({result.OpcodeList3?.Count ?? 0} opcodes)");
-
-        // Crop to the "clean" rendered-image rect. DefaultCropArea (when
-        // present) is what dng_render.cpp actually uses — it's tighter than
-        // ActiveArea and excludes the sensor/lens-correction edge pixels
-        // (e.g. WarpRectilinear's boundary-clamped resample) that would
-        // otherwise show up as streaking at the image edges. Fall back to
-        // ActiveArea when DefaultCropOrigin/Size are absent.
-        var renderCrop = result.DefaultCropArea ?? result.ActiveArea;
-        if (renderCrop is { } cropRect)
+        Console.WriteLine("  Decoding and linearizing ...");
+        var prepared = DngRenderer.Prepare(stream, container, registry, host, timer.Lap);
+        double exposure = opts.Exposure + (opts.XmpExposure ? prepared.XmpExposure2012 ?? 0.0 : 0.0);
+        CreativeLook? look = null;
+        if (opts.XmpLook)
         {
-            simpleStage3 = ImageCrop.Crop(simpleStage3, cropRect);
-
-            // Keep the mask's pixel grid aligned with Stage 3 by applying the
-            // same crop. Only valid when the mask shares the raw image's
-            // (uncropped) bounds — true for every sample seen so far; a
-            // differently-sized mask would need native's
-            // ResizeTransparencyToMatchStage3 resample, which isn't ported
-            // yet, so such masks are skipped (logged, not applied) rather
-            // than risking a misaligned composite.
-            if (maskImage is { } m)
+            look = CreativeLook.FromXmp(prepared.Xmp.Span, DngSharp.Dng.Sdk.Imaging.Profile.XmpLook.DefaultSearchDirectories);
+            if (look is null)
+                Console.WriteLine("  (no Lightroom look in the file)");
+            else
             {
-                if (m.Bounds.Equals(result.Stage1.Bounds))
-                    maskImage = ImageCrop.Crop(m, cropRect);
-                else
-                {
-                    Console.WriteLine($"  (transparency mask size {m.Bounds.W}x{m.Bounds.H} != "
-                        + $"raw {result.Stage1.Bounds.W}x{result.Stage1.Bounds.H} — resize not yet "
-                        + "supported, skipping mask compositing)");
-                    maskImage = null;
-                }
+                var probe = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile);
+                string curve = look.ToneCurve is null ? "none" : CreativeLook.CurveApplies(prepared, probe) ? "applied" : "skipped (HDR profile)";
+                Console.WriteLine($"  (look \"{look.Name}\": table {(look.Table is not null ? "applied" : look.MissingTableDigest is { } d ? $"{d} not found" : "none")}, curve {curve})");
+                if (look.Amount != 1.0)
+                    Console.WriteLine($"  (look amount {look.Amount:0.###} not applied: the full look is used)");
+                if (look.Unsupported is { Count: > 0 } u)
+                    Console.WriteLine($"  (look parameters not applied: {string.Join(", ", u)})");
             }
         }
+        var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure, Look: look,
+            LinearNegativeExposure: opts.LinearNegativeExposure, RecoverHighlights: opts.RecoverHighlights);
+        if (exposure != 0.0)
+            Console.WriteLine($"  (render exposure {exposure:+0.00;-0.00} EV)");
+        if (prepared.MaskWarning is { } maskWarning)
+            Console.WriteLine($"  ($maskWarning)");
 
-        // Rather than leaving the masked-out fringe in the frame and painting
-        // it white (which just replaces a "streak" border with a "white"
-        // border), trim it off entirely: find the tightest rect that still
-        // contains fully/partially-opaque mask pixels and crop both Stage 3
-        // and the mask down to it. Any residual partial-alpha ramp pixels
-        // right at the new edge are still handled by CompositeMaskAgainstWhite.
-        if (maskImage is { } alignedMask)
-        {
-            var opaqueRect = TransparencyMaskCrop.FindFullyOpaqueRect(alignedMask);
-            if (opaqueRect is { } box && !box.Equals(alignedMask.Bounds))
-            {
-                Console.WriteLine($"  Cropping to transparency-mask bounds "
-                    + $"({box.W}x{box.H} of {alignedMask.Bounds.W}x{alignedMask.Bounds.H}) ...");
-                simpleStage3 = ImageCrop.Crop(simpleStage3, box);
-                maskImage = ImageCrop.Crop(alignedMask, box);
-            }
-        }
+        // One color transform and tone map for every requested output.
+        var linearRgb = DngRenderer.RenderLinear(prepared, settings, host);
+        bool linearOutput = DngRenderer.IsHdrOutput(prepared, settings);
+        timer.Lap("color transform + tone map");
 
-        timer.Lap("crop");
+        var bounds = prepared.Stage3.Bounds;
+        int storedW = (int)bounds.W, storedH = (int)bounds.H;
 
-        // 4. Color transform: embedded camera profile → XYZ_D50 → selected output RGB space.
-        Console.WriteLine("  Applying color transform ...");
-        var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(result.CameraProfile, result.Shared);
-        double baselineExposure = result.Shared.BaselineExposure;
-        var toneCurveFunc = result.CameraProfile?.ToneCurve is { } tc
-            ? (Func<double, double>)(x => HdrToneMapper.EvaluateCurve(x, tc))
-            : null;
-
-        DngSharp.Dng.Sdk.Render.HueSatMap? hueSatMap = null;
-        if (result.CameraProfile is { } camProfile && camProfile.Illuminants.Count > 0)
-        {
-            double asShotKelvin = Stage3Renderer.EstimateAsShotKelvin(result.Shared);
-            hueSatMap = DngSharp.Dng.Sdk.Render.CameraColorMatrix.ResolveHueSatMap(camProfile, asShotKelvin);
-        }
-
-        var linearRgb = Stage3Renderer.Render(
-            simpleStage3,
-            camToXyz,
-            baselineExposure,
-            toneCurve: toneCurveFunc,
-            host: host,
-            colorSpace: opts.ColorSpace,
-            hueSatMap: hueSatMap);
-        timer.Lap("color transform");
-
-        // 5. HDR tone-map (SDR output path only).
-        if (!opts.HdrMode)
-        {
-            Console.WriteLine("  Tone-mapping HDR → SDR ...");
-            HdrToneMapper.Apply(linearRgb, result.CameraProfile?.ToneCurve, host);
-            timer.Lap("tone-map");
-        }
-
-        int w = (int)linearRgb.Bounds.W, h = (int)linearRgb.Bounds.H;
+        // Native dng_validate turns the final image upright before writing it
+        // (finalImage->Rotate (negative->Orientation ())), so every output here is turned too, and the TIFF
+        // carries no Orientation tag. Orientations 5-8 swap the width and height.
+        var orientation = DngSharp.Dng.Sdk.Primitives.DngOrientation.FromTiff(prepared.Orientation);
+        byte[] Upright(byte[] pixels, int bytesPerPixel) =>
+            OrientedImage.Rotate(pixels, storedW, storedH, bytesPerPixel, orientation).Pixels;
+        bool swaps = orientation.IsValid && orientation.FlipD;
+        int w = swaps ? storedH : storedW, h = swaps ? storedW : storedH;
+        var uprightBounds = new DngSharp.Dng.Sdk.Primitives.DngRect(0, 0, h, w);
 
         if (opts.JpegOutput is { } jpegPath)
         {
             Console.WriteLine("  Encoding JPEG ...");
-            var rgbBytes = new byte[w * h * 3];
-            Stage3Renderer.GammaAndQuantize(linearRgb, rgbBytes, host);
-            CompositeMaskAgainstWhite(rgbBytes, maskImage, w, h);
+            var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
             timer.Lap("gamma + quantize");
             var jpegBytes = JpegEncoder.Encode(rgbBytes, w, h);
             timer.Lap("JPEG encode");
@@ -586,21 +477,42 @@ static class Cli
 
         if (opts.TifOutput is { } tifPath)
         {
-            // Same 8-bit sRGB-gamma pixels as -jpeg, stored losslessly as an
-            // uncompressed chunky RGB TIFF (mirrors dng_validate -tif).
             Console.WriteLine("  Writing TIFF ...");
-            var rgbBytes = new byte[w * h * 3];
-            Stage3Renderer.GammaAndQuantize(linearRgb, rgbBytes, host);
-            CompositeMaskAgainstWhite(rgbBytes, maskImage, w, h);
-            var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(linearRgb.Bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
-            rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(linearRgb.Bounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
-            // Mirror dng_validate -tif: pixels stay unrotated; carry the
-            // source's Orientation tag so viewers display it correctly.
-            timer.Lap("gamma + quantize");
-            uint orientation = ReadOrientation(container, stream);
-            StageImageWriter.Write(rgb8, tifPath, orientation);
+            if (opts.SixteenBit)
+            {
+                // 16-bit sRGB, same transfer as 8-bit (dng_validate -16).
+                var rgb16 = DngRenderer.Quantize16(linearRgb, prepared.Mask, host, linearOutput);
+                timer.Lap("render 16-bit RGB");
+                var bytes16 = new byte[rgb16.Length * 2];
+                Buffer.BlockCopy(rgb16, 0, bytes16, 0, bytes16.Length);
+                bytes16 = Upright(bytes16, 6);
+                var img16 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16);
+                img16.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt16, bytes16));
+                StageImageWriter.Write(img16, tifPath);
+            }
+            else
+            {
+                // Same 8-bit sRGB-gamma pixels as -jpeg, stored losslessly as an
+                // uncompressed chunky RGB TIFF (mirrors dng_validate -tif: upright, no Orientation tag).
+                var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
+                timer.Lap("gamma + quantize");
+                var rgb8 = new DngSharp.Dng.Sdk.Imaging.SimpleImage(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8);
+                rgb8.WriteTile(DngSharp.Dng.Sdk.Pixels.PixelBuffer.Interleaved(uprightBounds, 3, DngSharp.Dng.Sdk.Pixels.PixelType.UInt8, rgbBytes));
+                StageImageWriter.Write(rgb8, tifPath);
+            }
             timer.Lap("TIFF write");
             Console.WriteLine($"  → wrote {new FileInfo(tifPath).Length:N0} bytes to {tifPath}");
+        }
+
+        if (opts.PngOutput is { } pngPath)
+        {
+            Console.WriteLine("  Encoding PNG ...");
+            var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
+            timer.Lap("gamma + quantize");
+            var pngBytes = PngEncoder.Encode(rgbBytes, w, h);
+            timer.Lap("PNG encode");
+            File.WriteAllBytes(pngPath, pngBytes);
+            Console.WriteLine($"  → wrote {pngBytes.Length:N0} bytes to {pngPath}");
         }
 
         if (opts.WebPOutput is { } webpPath)
@@ -609,15 +521,14 @@ static class Cli
             if (opts.HdrMode)
             {
                 Console.WriteLine("  Encoding HDR WebP ...");
-                var floatBytes = linearRgb.GetTile(linearRgb.Bounds).Memory.ToArray();
+                // SimpleImage keeps its planes apart; the encoder wants interleaved R, G, B float32 per pixel.
+                var floatBytes = Upright(DngSharp.Dng.Sdk.Pixels.PixelKernels.ToInterleavedBytes(linearRgb.Buffer), 3 * sizeof(float));
                 webpBytes = WebPEncoder.EncodeHdr(floatBytes, w, h);
             }
             else
             {
                 Console.WriteLine("  Encoding WebP ...");
-                var rgbBytes = new byte[w * h * 3];
-                Stage3Renderer.GammaAndQuantize(linearRgb, rgbBytes, host);
-                CompositeMaskAgainstWhite(rgbBytes, maskImage, w, h);
+                var rgbBytes = Upright(DngRenderer.Quantize8(linearRgb, prepared.Mask, host, linearOutput), 3);
                 webpBytes = WebPEncoder.EncodeSdr(rgbBytes, w, h);
             }
             timer.Lap("WebP encode");
@@ -699,94 +610,6 @@ static class Cli
         {
             if (!enabled) return;
             Console.WriteLine($"    [timing] {"total render",-32} {_total.Elapsed.TotalMilliseconds,8:F1} ms");
-        }
-    }
-
-    /// <summary>TIFF Orientation (1–8) from IFD 0, or 1 (normal) if absent.</summary>
-    private static uint ReadOrientation(DngContainer container, DngStream stream)
-    {
-        if (container.TopLevelIfds.Count == 0) return 1;
-        var entry = container.TopLevelIfds[0].Find(DngTagCode.Orientation);
-        if (entry is null) return 1;
-        uint v = entry.GetScalarUInt(stream.BigEndian);
-        return v is >= 1 and <= 8 ? v : 1;
-    }
-
-
-    /// <summary>
-    /// Alpha-composite an 8-bit interleaved RGB buffer against a solid white
-    /// background using a single-plane transparency mask (mask value 0 =
-    /// fully transparent/background, max = fully opaque/foreground). Mirrors
-    /// how native flattens masked-out edge/background pixels to white rather
-    /// than showing the raw (often noisy or invalid) sensor content there —
-    /// see the "DNG left-edge/all-edge streak" investigation. No-ops when
-    /// <paramref name="mask"/> is <see langword="null"/> or its bounds don't
-    /// match <paramref name="w"/>×<paramref name="h"/> (should already be
-    /// aligned by the caller's crop, but this is a defensive check).
-    /// </summary>
-    private static void CompositeMaskAgainstWhite(byte[] rgbBytes, DngSharp.Dng.Sdk.Imaging.SimpleImage? mask, int w, int h)
-    {
-        if (mask is null) return;
-        if ((int)mask.Bounds.W != w || (int)mask.Bounds.H != h) return;
-
-        Console.WriteLine("  Compositing transparency mask ...");
-
-        var maskTile = mask.GetTile(mask.Bounds);
-        double maxValue = mask.PixelType switch
-        {
-            DngSharp.Dng.Sdk.Pixels.PixelType.UInt8  => 255.0,
-            DngSharp.Dng.Sdk.Pixels.PixelType.UInt16 => 65535.0,
-            DngSharp.Dng.Sdk.Pixels.PixelType.Float16 or DngSharp.Dng.Sdk.Pixels.PixelType.Float32 => 1.0,
-            _ => 255.0,
-        };
-
-        int pixelCount = w * h;
-
-        switch (mask.PixelType)
-        {
-            case DngSharp.Dng.Sdk.Pixels.PixelType.UInt8:
-            {
-                var maskSpan = maskTile.AsTypedSpan<byte>();
-                for (int i = 0; i < pixelCount; i++)
-                {
-                    double alpha = maskSpan[i] / maxValue;
-                    BlendPixel(rgbBytes, i, alpha);
-                }
-                break;
-            }
-            case DngSharp.Dng.Sdk.Pixels.PixelType.UInt16:
-            {
-                var maskSpan = maskTile.AsTypedSpan<ushort>();
-                for (int i = 0; i < pixelCount; i++)
-                {
-                    double alpha = maskSpan[i] / maxValue;
-                    BlendPixel(rgbBytes, i, alpha);
-                }
-                break;
-            }
-            case DngSharp.Dng.Sdk.Pixels.PixelType.Float32:
-            {
-                var maskSpan = maskTile.AsTypedSpan<float>();
-                for (int i = 0; i < pixelCount; i++)
-                {
-                    double alpha = System.Math.Clamp((double)maskSpan[i], 0.0, 1.0);
-                    BlendPixel(rgbBytes, i, alpha);
-                }
-                break;
-            }
-            default:
-                // Unsupported mask pixel type — skip compositing rather than
-                // risk misreading the buffer.
-                Console.WriteLine($"  (transparency mask pixel type {mask.PixelType} not supported — skipping)");
-                break;
-        }
-
-        static void BlendPixel(byte[] rgb, int pixelIndex, double alpha)
-        {
-            if (alpha >= 1.0) return; // fully opaque — foreground already correct.
-            int b = pixelIndex * 3;
-            for (int c = 0; c < 3; c++)
-                rgb[b + c] = (byte)(alpha * rgb[b + c] + (1.0 - alpha) * 255.0 + 0.5);
         }
     }
 

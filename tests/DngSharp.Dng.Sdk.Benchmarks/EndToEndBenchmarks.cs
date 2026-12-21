@@ -110,7 +110,7 @@ public class EndToEndBenchmarks
             : null;
         HueSatMap? hueSat = null;
         if (r.CameraProfile is { Illuminants.Count: > 0 } profile)
-            hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.EstimateAsShotKelvin(r.Shared));
+            hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.ResolveHueSatKelvin(profile, r.Shared), Stage3Renderer.ResolveWhiteXy(profile, r.Shared));
 
         var rgb = Stage3Renderer.Render(stage3, camToXyz, r.Shared.BaselineExposure,
             toneCurve: toneCurve, host: _host, hueSatMap: hueSat);

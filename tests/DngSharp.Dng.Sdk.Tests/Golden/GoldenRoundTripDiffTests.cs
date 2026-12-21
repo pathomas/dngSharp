@@ -87,9 +87,9 @@ public class GoldenRoundTripDiffTests
     /// </summary>
     private static void AssertIfdShapeMatches(TiffIfd srcIfd, TiffIfd rtIfd)
     {
-        int expected = srcIfd.Entries.Count
-            - srcIfd.Entries.Count(e =>
-                e.Tag is DngSharp.Dng.Sdk.Tiff.DngTagCode.StripOffsets or DngSharp.Dng.Sdk.Tiff.DngTagCode.TileOffsets);
+        // The copy keeps every entry: strip and tile offsets are relocated, not dropped
+        // (DngCopier keeps the pixel data).
+        int expected = srcIfd.Entries.Count;
 
         Assert.Equal(expected, rtIfd.Entries.Count);
         Assert.Equal(srcIfd.SubIfds.Count, rtIfd.SubIfds.Count);

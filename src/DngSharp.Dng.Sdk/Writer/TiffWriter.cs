@@ -28,6 +28,11 @@ public sealed class TiffEntryToWrite
     /// writer can patch it after the strip data is positioned.
     /// </summary>
     public Action<long>? OffsetSlotCallback { get; init; }
+    /// <summary>
+    /// Optional callback with the absolute file position of this entry's out-of-line
+    /// payload, invoked when the payload is written. Not called for inline values.
+    /// </summary>
+    public Action<long>? PayloadPositionCallback { get; init; }
 
     /// <summary>
     /// When set, this entry is a SubIFDs-style link (e.g. tag 0x14A): rather
@@ -106,6 +111,16 @@ public static class TagBuilder
             Payload = EncodeUInt32(values, bigEndian),
         };
 
+    /// <summary>UNDEFINED-typed bytes (the type DNG uses for opaque tags such as ProfileGainTableMap2 and RGBTables).</summary>
+    public static TiffEntryToWrite Undefined(DngTagCode tag, ReadOnlySpan<byte> bytes) =>
+        new()
+        {
+            Tag = tag,
+            Type = TiffDataType.Undefined,
+            Count = (uint)bytes.Length,
+            Payload = bytes.ToArray(),
+        };
+
     public static TiffEntryToWrite Bytes(DngTagCode tag, ReadOnlySpan<byte> bytes) =>
         new()
         {
@@ -114,6 +129,72 @@ public static class TagBuilder
             Count = (uint)bytes.Length,
             Payload = bytes.ToArray(),
         };
+
+    /// <summary>
+    /// SRATIONAL array with a fixed denominator. Values are rounded to the nearest
+    /// <paramref name="denominator"/>th; the numerator must fit in 32 bits.
+    /// </summary>
+    public static TiffEntryToWrite SRationalArray(DngTagCode tag, ReadOnlySpan<double> values, bool bigEndian, int denominator = 100000)
+    {
+        var bytes = new byte[values.Length * 8];
+        for (int i = 0; i < values.Length; i++)
+        {
+            long num = checked((long)System.Math.Round(values[i] * denominator));
+            if (num < int.MinValue || num > int.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(values), "Value does not fit an SRATIONAL at this denominator.");
+            var slot = bytes.AsSpan(i * 8, 8);
+            if (bigEndian)
+            {
+                BinaryPrimitives.WriteInt32BigEndian(slot, (int)num);
+                BinaryPrimitives.WriteInt32BigEndian(slot[4..], denominator);
+            }
+            else
+            {
+                BinaryPrimitives.WriteInt32LittleEndian(slot, (int)num);
+                BinaryPrimitives.WriteInt32LittleEndian(slot[4..], denominator);
+            }
+        }
+        return new TiffEntryToWrite { Tag = tag, Type = TiffDataType.SRational, Count = (uint)values.Length, Payload = bytes };
+    }
+
+    /// <summary>
+    /// RATIONAL (unsigned) array with a fixed denominator. Values are rounded to the nearest
+    /// <paramref name="denominator"/>th; each must be zero or positive and the numerator must fit in 32 bits.
+    /// </summary>
+    public static TiffEntryToWrite URationalArray(DngTagCode tag, ReadOnlySpan<double> values, bool bigEndian, uint denominator = 1000000)
+    {
+        var bytes = new byte[values.Length * 8];
+        for (int i = 0; i < values.Length; i++)
+        {
+            double scaled = System.Math.Round(values[i] * denominator);
+            if (!(scaled >= 0) || scaled > uint.MaxValue)
+                throw new ArgumentOutOfRangeException(nameof(values), "Value does not fit a RATIONAL at this denominator.");
+            var slot = bytes.AsSpan(i * 8, 8);
+            if (bigEndian)
+            {
+                BinaryPrimitives.WriteUInt32BigEndian(slot, (uint)scaled);
+                BinaryPrimitives.WriteUInt32BigEndian(slot[4..], denominator);
+            }
+            else
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(slot, (uint)scaled);
+                BinaryPrimitives.WriteUInt32LittleEndian(slot[4..], denominator);
+            }
+        }
+        return new TiffEntryToWrite { Tag = tag, Type = TiffDataType.Rational, Count = (uint)values.Length, Payload = bytes };
+    }
+
+    /// <summary>FLOAT (single precision) array.</summary>
+    public static TiffEntryToWrite FloatArray(DngTagCode tag, ReadOnlySpan<float> values, bool bigEndian)
+    {
+        var bytes = new byte[values.Length * 4];
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (bigEndian) BinaryPrimitives.WriteSingleBigEndian(bytes.AsSpan(i * 4), values[i]);
+            else BinaryPrimitives.WriteSingleLittleEndian(bytes.AsSpan(i * 4), values[i]);
+        }
+        return new TiffEntryToWrite { Tag = tag, Type = TiffDataType.Float, Count = (uint)values.Length, Payload = bytes };
+    }
 
     public static TiffEntryToWrite Ascii(DngTagCode tag, string s)
     {
@@ -337,6 +418,7 @@ public sealed class TiffWriter
                     $"TIFF (32-bit) write would exceed 4 GiB at entry payload");
             stream.Write(e.Payload.Span);
             PatchUInt32At(stream, slotPos, (uint)payloadPos);
+            e.PayloadPositionCallback?.Invoke(payloadPos);
         }
 
         // Pass 3: lay out each SubIFDs-style entry's referenced IFDs (each is

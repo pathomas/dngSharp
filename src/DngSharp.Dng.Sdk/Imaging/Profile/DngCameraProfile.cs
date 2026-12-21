@@ -17,9 +17,25 @@ namespace DngSharp.Dng.Sdk.Imaging.Profile;
 /// </summary>
 public sealed class DngCameraProfile
 {
+    /// <summary>
+    /// A copy whose scalar settings can be changed without touching this profile. Lists and tables are
+    /// shared with the original, so change those by replacing them, not by editing them in place.
+    /// </summary>
+    public DngCameraProfile CopyForEdit() => (DngCameraProfile)MemberwiseClone();
+
     public string Name { get; set; } = string.Empty;
     public string CopyrightInfo { get; set; } = string.Empty;
     public DngFingerprint CalibrationSignature { get; set; }
+
+    /// <summary>
+    /// The ProfileCalibrationSignature text as read (tag 0xC6F4). <see cref="CalibrationSignature"/>
+    /// is its fingerprint, so the text is kept here to write it back unchanged.
+    /// <para>The writer emits the text only. A profile that sets <see cref="CalibrationSignature"/> without
+    /// this text writes no signature tag, and the fingerprint cannot be turned back into text. Set both, as
+    /// the readers do.</para>
+    /// </summary>
+    public string CalibrationSignatureText { get; set; } = string.Empty;
+
     public string EmbedPolicy { get; set; } = string.Empty;
 
     /// <summary>
@@ -28,6 +44,15 @@ public sealed class DngCameraProfile
     /// EXIF light-source codes) with the camera→XYZ_D50 matrices.
     /// </summary>
     public List<CalibrationIlluminant> Illuminants { get; } = [];
+
+    /// <summary>
+    /// Native <c>IlluminantModel () == 3</c>: illuminants 2 and 3 known (not lsUnknown) and each with a ColorMatrix.
+    /// Decides the hue/sat blend and whether the third illuminant is written (a DNG 1.6 feature).
+    /// </summary>
+    public bool UsesTripleIlluminantModel =>
+        Illuminants.Count >= 3
+        && Illuminants[1] is { IsKnown: true, ColorMatrix: not null }
+        && Illuminants[2] is { IsKnown: true, ColorMatrix: not null };
 
     public DngVector? AsShotNeutralOverride { get; set; }
 
@@ -39,6 +64,24 @@ public sealed class DngCameraProfile
     /// (input, output) control-point pairs.
     /// </summary>
     public (double Input, double Output)[]? ToneCurve { get; set; }
+
+    /// <summary>BaselineExposureOffset (tag 0xC7A5, SRATIONAL). Added to the shared BaselineExposure; 0 when absent.</summary>
+    public double BaselineExposureOffset { get; set; }
+
+    /// <summary>DefaultBlackRender (tag 0xC7A6). <see cref="DngSharp.Dng.Sdk.Imaging.Profile.DefaultBlackRender.None"/> turns off the default shadow ramp.</summary>
+    public DefaultBlackRender DefaultBlackRender { get; set; } = DefaultBlackRender.Auto;
+
+    /// <summary>Value-axis encoding of the HueSatMap tables (ProfileHueSatMapEncoding, tag 0xC7A3).</summary>
+    public ProfileTableEncoding HueSatMapEncoding { get; set; } = ProfileTableEncoding.Linear;
+
+    /// <summary>Value-axis encoding of the LookTable (ProfileLookTableEncoding, tag 0xC7A4).</summary>
+    public ProfileTableEncoding LookTableEncoding { get; set; } = ProfileTableEncoding.Linear;
+
+    /// <summary>
+    /// Look table (ProfileLookTableDims 0xC725 and ProfileLookTableData 0xC726), applied
+    /// after exposure and before the tone curve on the SDR path. Null when absent.
+    /// </summary>
+    public HueSatMap? LookTable { get; set; }
 
     /// <summary>
     /// For <see cref="ProfileDynamicRange.HighDynamicRange"/> profiles, this
@@ -59,6 +102,26 @@ public sealed class DngCameraProfile
     /// means no map present.
     /// </summary>
     public GainTableSource GainTableSource => _gainTableSource;
+
+    private GainTableMap? _gainMap;
+
+    /// <summary>The parsed gain table map (ProfileGainTableMap2), or null.</summary>
+    public GainTableMap? GainMap => _gainMap;
+
+    /// <summary>The RGB tables (RGBTables tag, DNG 1.6), or null.</summary>
+    public MaskedRgbTables? RgbTables { get; set; }
+
+    /// <summary>
+    /// Installs a parsed gain table map under the same precedence rule as <see cref="SetGainTable"/>.
+    /// </summary>
+    public void SetGainMap(GainTableSource source, GainTableMap map)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        if (source <= _gainTableSource) return;
+        _gainMap = map;
+        _gainTable = null;
+        _gainTableSource = source;
+    }
 
     /// <summary>Read-only handle to the gain table payload (or empty).</summary>
     public ReadOnlySpan<byte> GainTable => _gainTable ?? [];
@@ -98,6 +161,15 @@ public sealed class CalibrationIlluminant
 
     /// <summary>The illuminant's xy chromaticity (derived from <see cref="Kelvin"/> when not explicit).</summary>
     public XyCoord WhitePoint { get; set; }
+
+    /// <summary>
+    /// The EXIF light-source code as read (CalibrationIlluminantN; 0 when the tag is absent), or null for an illuminant
+    /// built in memory. The writer keeps it when it still describes <see cref="Kelvin"/> and <see cref="WhitePoint"/>.
+    /// </summary>
+    public uint? LightSource { get; set; }
+
+    /// <summary>Not lsUnknown: the code is not 0, or, without a code, the temperature is above 0.</summary>
+    public bool IsKnown => LightSource is { } code ? code != 0 : Kelvin > 0;
 
     /// <summary>3×n camera→XYZ matrix.</summary>
     public DngMatrix? ColorMatrix { get; set; }

@@ -273,7 +273,28 @@ public class GpuStageEquivalenceTests(GpuFixture gpu, ITestOutputHelper output) 
             new DngRect(0, 0, Synthetic.Height + 1, Synthetic.Width)));
     }
 
-    /// <summary>The CPU reference chain, mirroring <c>DngSharp.Dng.Validate -jpeg</c> (minus opcodes/mask/encode).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Render_native_sdr_tone_matches_Stage3Renderer(bool hueSat)
+    {
+        // Native SDR order: exposure, the hue-preserving tone on ProPhoto, then the
+        // output matrix. CPU and GPU must agree; the curve is not the default one.
+        var stage3 = CpuStage3();
+        var m = Synthetic.CameraToXyzD50();
+        var hsm = hueSat ? Synthetic.HueSatMap25D() : null;
+        var tc = Synthetic.ToneCurve();
+
+        var cpu = Stage3Renderer.Render(stage3, m, 0.4,
+            toneCurve: x => HdrToneMapper.EvaluateCurve(x, tc), hueSatMap: hsm, nativeSdrTone: true);
+        var dev = _gpu.Render(stage3, new GpuRenderParams(m, 0.4, HueSatMap: hsm, ToneCurve: tc, NativeSdrTone: true));
+
+        var (max, mean) = Diff.Floats(cpu, dev);
+        Log(nameof(Render_native_sdr_tone_matches_Stage3Renderer), $"max {max:E2} mean {mean:E2}");
+        Assert.True(max < 1e-3, $"max {max:E2} mean {mean:E2}");
+    }
+
+    /// <summary>The CPU reference chain for SDR output, in native order (exposure, tone, then output space), minus opcodes/mask/encode.</summary>
     internal static byte[] CpuPipeline(
         SimpleImage stage1, Imaging.Raw.LinearizationInfo lin, Photometric photometric, Imaging.Raw.MosaicInfo? mosaic,
         Math.DngMatrix cameraToXyz, double exposure, HueSatMap? hsm, (double, double)[]? tc, DngRect? crop,
@@ -285,7 +306,6 @@ public class GpuStageEquivalenceTests(GpuFixture gpu, ITestOutputHelper output) 
         var rgb = Stage3Renderer.Render(stage3, cameraToXyz, exposure,
             toneCurve: tc is null ? null : x => HdrToneMapper.EvaluateCurve(x, tc),
             colorSpace: cs, hueSatMap: hsm);
-        HdrToneMapper.Apply(rgb, tc);
         var bytes = new byte[rgb.Bounds.W * rgb.Bounds.H * 3];
         Stage3Renderer.GammaAndQuantize(rgb, bytes);
         return bytes;

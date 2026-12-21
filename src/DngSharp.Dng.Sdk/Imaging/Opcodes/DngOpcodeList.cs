@@ -64,7 +64,9 @@ public sealed class DngOpcodeList
     /// </summary>
     public DngVersion MinVersion(bool includeOptional)
     {
-        var min = new DngVersion(1, 3, 0, 0);  // opcode lists themselves require >= 1.3
+        // Native dng_opcode_list::MinVersion starts at dngVersion_None: no floor, so a list whose opcodes are all
+        // optional (or an empty list) needs no reader version.
+        var min = new DngVersion(0, 0, 0, 0);
         foreach (var op in Entries)
         {
             if (!includeOptional && op.IsOptional) continue;

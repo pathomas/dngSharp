@@ -1,3 +1,4 @@
+using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Math;
 
 namespace DngSharp.Dng.Sdk.Render;
@@ -22,6 +23,8 @@ public sealed class HueSatMap
     public int HueDivisions { get; }
     public int SatDivisions { get; }
     public int ValDivisions { get; }
+    /// <summary>Value-axis encoding (native encoding_sRGB applies to V when ValDivisions > 1).</summary>
+    public ProfileTableEncoding ValueEncoding { get; init; } = ProfileTableEncoding.Linear;
 
     private readonly HsbModify[] _deltas;
 
@@ -83,6 +86,51 @@ public sealed class HueSatMap
     /// </summary>
     public static HueSatMap Interpolate(HueSatMap map1, HueSatMap map2, double weight1)
     {
+        return InterpolateTwo(map1, map2, weight1);
+    }
+
+    /// <summary>
+    /// Native <c>dng_hue_sat_map::Interpolate</c> with three maps (dng_hue_sat_map.cpp): a map whose weight is at least
+    /// 1 is returned as it is; otherwise each entry is <c>w1 * m1 + w2 * m2 + w3 * m3</c> in real32, with
+    /// <c>w3 = 1 - (w1 + w2)</c>. The maps must have the same divisions and value encoding.
+    /// </summary>
+    public static HueSatMap Interpolate(HueSatMap map1, HueSatMap map2, HueSatMap map3, double weight1, double weight2)
+    {
+        ArgumentNullException.ThrowIfNull(map1);
+        ArgumentNullException.ThrowIfNull(map2);
+        ArgumentNullException.ThrowIfNull(map3);
+        if (weight1 >= 1.0) return map1;
+        if (weight2 >= 1.0) return map2;
+        if (1.0 - (weight1 + weight2) >= 1.0) return map3;
+        if (weight1 < 0.0 || weight2 < 0.0 || 1.0 - (weight1 + weight2) < 0.0)
+            throw new ArgumentException("HueSatMap weights must not be negative.");
+        if (map1.HueDivisions != map2.HueDivisions || map1.HueDivisions != map3.HueDivisions
+            || map1.SatDivisions != map2.SatDivisions || map1.SatDivisions != map3.SatDivisions
+            || map1.ValDivisions != map2.ValDivisions || map1.ValDivisions != map3.ValDivisions)
+            throw new ArgumentException("HueSatMaps have different sizes.");
+        if (map1.ValueEncoding != map2.ValueEncoding || map1.ValueEncoding != map3.ValueEncoding)
+            throw new ArgumentException("Cannot interpolate HueSatMaps with different value encodings.");
+
+        float w1 = (float)weight1, w2 = (float)weight2, w3 = 1.0f - (w1 + w2);
+        var blended = new HsbModify[map1._deltas.Length];
+        for (int i = 0; i < blended.Length; i++)
+        {
+            var a = map1._deltas[i];
+            var b = map2._deltas[i];
+            var c = map3._deltas[i];
+            blended[i] = new HsbModify(
+                w1 * a.HueShift + w2 * b.HueShift + w3 * c.HueShift,
+                w1 * a.SatScale + w2 * b.SatScale + w3 * c.SatScale,
+                w1 * a.ValScale + w2 * b.ValScale + w3 * c.ValScale);
+        }
+        return new HueSatMap(map1.HueDivisions, map1.SatDivisions, map1.ValDivisions, blended)
+        {
+            ValueEncoding = map1.ValueEncoding,
+        };
+    }
+
+    private static HueSatMap InterpolateTwo(HueSatMap map1, HueSatMap map2, double weight1)
+    {
         ArgumentNullException.ThrowIfNull(map1);
         ArgumentNullException.ThrowIfNull(map2);
 
@@ -109,7 +157,13 @@ public sealed class HueSatMap
                 (float)(w1 * a.ValScale + w2 * b.ValScale));
         }
 
-        return new HueSatMap(map1.HueDivisions, map1.SatDivisions, map1.ValDivisions, blended);
+        if (map1.ValueEncoding != map2.ValueEncoding)
+            throw new ArgumentException("Cannot interpolate HueSatMaps with different value encodings.");
+
+        return new HueSatMap(map1.HueDivisions, map1.SatDivisions, map1.ValDivisions, blended)
+        {
+            ValueEncoding = map1.ValueEncoding,
+        };
     }
 
     /// <summary>
@@ -120,13 +174,25 @@ public sealed class HueSatMap
     /// which is an intentional deviation from the native SDR-only
     /// <c>Pin_real32</c> clip; see class remarks on <see cref="Stage3Renderer"/>).
     /// </summary>
-    public void Apply(ref double r, ref double g, ref double b)
+    public void Apply(ref double r, ref double g, ref double b, bool overrange = false)
     {
         // Native pins RGB >= 0 before RGBtoHSV (DNG_PinnedNonnegativeRGBtoHSV);
         // upper bound is intentionally NOT clamped here to preserve HDR highlights.
-        double rr = System.Math.Max(r, 0.0);
-        double gg = System.Math.Max(g, 0.0);
-        double bb = System.Math.Max(b, 0.0);
+        // Inputs are made finite before HSV: NaN becomes 0 and +Infinity is capped, so
+        // neither can turn the saturation into NaN.
+        double rr = Sane(r);
+        double gg = Sane(g);
+        double bb = Sane(b);
+
+        // Overrange (HDR) profiles encode RGB before HSV when there is a value axis, and decode after
+        // (native RefBaselineHueSatMap). The encoded domain is [0, 1).
+        bool encode = overrange && ValDivisions > 1;
+        if (encode)
+        {
+            rr = HdrEncoding.Encode(rr);
+            gg = HdrEncoding.Encode(gg);
+            bb = HdrEncoding.Encode(bb);
+        }
 
         RgbToHsv(rr, gg, bb, out double h, out double s, out double v);
 
@@ -137,6 +203,7 @@ public sealed class HueSatMap
         int maxSatIndex0 = SatDivisions - 2;
 
         double hueShift, satScale, valScale;
+        double vEncoded = v; // value used for indexing and the final decode (sRGB-encoded when ValueEncoding is Srgb)
 
         if (ValDivisions < 2)
         {
@@ -186,7 +253,9 @@ public sealed class HueSatMap
 
             double hScaled = h * hScale;
             double sScaled = s * sScale;
-            double vScaled = v * vScale;
+            if (ValueEncoding == ProfileTableEncoding.Srgb)
+                vEncoded = SrgbEncode(System.Math.Clamp(v, 0.0, 1.0));
+            double vScaled = vEncoded * vScale;
 
             int hIndex0 = System.Math.Clamp((int)hScaled, 0, maxHueIndex0);
             int sIndex0 = System.Math.Clamp((int)sScaled, 0, System.Math.Max(0, maxSatIndex0));
@@ -201,7 +270,8 @@ public sealed class HueSatMap
 
             double hFract1 = hScaled - hIndex0;
             double sFract1 = sScaled - sIndex0;
-            double vFract1 = vScaled - vIndex0;
+            // No extrapolation past the last division: recovered highlights bring values above 1 here.
+            double vFract1 = System.Math.Clamp(vScaled - vIndex0, 0.0, 1.0);
             double hFract0 = 1.0 - hFract1;
             double sFract0 = 1.0 - sFract1;
             double vFract0 = 1.0 - vFract1;
@@ -242,10 +312,31 @@ public sealed class HueSatMap
         hueShift *= 6.0 / 360.0; // degrees → internal 0-6 hue range
         h += hueShift;
         s = System.Math.Min(s * satScale, 1.0);
-        v = System.Math.Max(v * valScale, 0.0); // lower-bound only; see remarks re: HDR headroom
+        // Native decodes sRGB-encoded V even on the 2.5D path (dng_reference.cpp: the decode
+        // table applies to vEncoded, which equals v when no value axis is encoded).
+        if (ValueEncoding == ProfileTableEncoding.Srgb)
+            v = SrgbDecode(System.Math.Clamp(vEncoded * valScale, 0.0, 1.0));
+        else
+            v = System.Math.Max(v * valScale, 0.0); // lower-bound only; see remarks re: HDR headroom
 
         HsvToRgb(h, s, v, out r, out g, out b);
+
+        if (encode)
+        {
+            r = HdrEncoding.Decode(r);
+            g = HdrEncoding.Decode(g);
+            b = HdrEncoding.Decode(b);
+        }
     }
+
+    private static double Sane(double x) => double.IsNaN(x) ? 0.0 : System.Math.Min(System.Math.Max(x, 0.0), 1e30);
+
+    /// <summary>sRGB transfer (linear to encoded), as native dng_function_GammaEncode_sRGB.</summary>
+    private static double SrgbEncode(double linear) => Stage3Renderer.SrgbGamma(linear);
+
+    /// <summary>Inverse sRGB transfer (encoded to linear).</summary>
+    private static double SrgbDecode(double encoded) =>
+        encoded <= 0.04045 ? encoded / 12.92 : System.Math.Pow((encoded + 0.055) / 1.055, 2.4);
 
     /// <summary>Mirrors <c>DNG_RGBtoHSV</c> (hue range 0-6; sat/value 0-1).</summary>
     private static void RgbToHsv(double r, double g, double b, out double h, out double s, out double v)

@@ -10,8 +10,9 @@ namespace DngSharp.Dng.Sdk.Imaging.Raw;
 ///
 /// <para><b>DNG 1.7.1 — <see cref="ColumnInterleaveFactor"/>:</b> combined
 /// with <see cref="RowInterleaveFactor"/>, this splits a Bayer image into
-/// 4 monochrome sub-images. Spec ch. 4: writers MUST set
-/// <c>DNGBackwardVersion</c> to ≥ 1.7.1 when either factor is &gt; 1.</para>
+/// 4 monochrome sub-images. A column interleave factor &gt; 1 needs a 1.7.1 reader
+/// (native raises DNGBackwardVersion to 1.7.1 for it); RowInterleaveFactor is a
+/// DNG 1.2 tag and needs only 1.2.</para>
 /// </summary>
 public sealed class MosaicInfo
 {
@@ -41,10 +42,10 @@ public sealed class MosaicInfo
     public uint ColumnInterleaveFactor { get; set; } = 1;
 
     /// <summary>
-    /// True if either interleave factor is &gt; 1 — caller must reject the
-    /// file if its <c>DNGBackwardVersion</c> &lt; 1.7.1.
+    /// True when the column interleave factor is &gt; 1, which needs a DNG 1.7.1 reader (native
+    /// dng_image_writer.cpp). A row interleave factor alone needs only 1.2.
     /// </summary>
-    public bool RequiresDng171 => RowInterleaveFactor > 1 || ColumnInterleaveFactor > 1;
+    public bool RequiresDng171 => ColumnInterleaveFactor > 1;
 
     /// <summary>
     /// Validate the basic geometry — interleave factors must evenly divide

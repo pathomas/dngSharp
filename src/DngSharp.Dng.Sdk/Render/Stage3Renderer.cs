@@ -152,12 +152,19 @@ public static class Stage3Renderer
     }
 
     /// <summary>
-    /// Estimate the as-shot correlated color temperature from shared
-    /// metadata (<see cref="DngShared.AsShotNeutral"/> or
-    /// <see cref="DngShared.AsShotWhiteXy"/>), defaulting to 6500K when
-    /// neither is present. Exposed so callers can resolve auxiliary
-    /// per-illuminant data (e.g. <see cref="CameraColorMatrix.ResolveHueSatMap"/>)
-    /// using the same estimate as <see cref="ResolveCameraToXyzD50"/>.
+    /// The temperature to blend a profile's HueSatMap at: the temperature of the white the render uses
+    /// (<see cref="ResolveWhiteXy"/>), as native blends at <c>spec->WhiteXY ()</c> (dng_render.cpp,
+    /// HueSatMapForWhite). Falls back to <see cref="EstimateAsShotKelvin"/> when the profile has no colour matrix.
+    /// </summary>
+    public static double ResolveHueSatKelvin(DngCameraProfile? profile, DngShared shared) =>
+        ResolveWhiteXy(profile, shared) is { } white
+            ? Color.Cct.CctRobertson.XyToTemperatureTint(white).Kelvin
+            : EstimateAsShotKelvin(shared);
+
+    /// <summary>
+    /// A coarse as-shot temperature from shared metadata alone: AsShotWhiteXY converted directly, 6500 K for
+    /// AsShotNeutral (no profile is available here to solve it), or 6500 K when neither is present. It is not
+    /// the white the render uses; for a HueSatMap use <see cref="ResolveHueSatKelvin"/>.
     /// </summary>
     public static double EstimateAsShotKelvin(DngShared shared)
     {
@@ -167,106 +174,90 @@ public static class Stage3Renderer
     }
 
     /// <summary>
-    /// Resolve the active camera→XYZ_D50 matrix from an embedded profile and
-    /// file-level shared metadata. Falls back to identity only when the file
-    /// has no usable profile data.
+    /// Resolve the active camera→XYZ_D50 matrix from an embedded profile and file-level shared metadata.
     ///
-    /// <para>Implements the DNG spec 5.4.2 ForwardMatrix path in full:
-    /// <c>cameraToXYZ_D50 = FM × D × inv(AB × CC)</c>
-    /// where:
-    /// <list type="bullet">
-    ///   <item>FM = interpolated ForwardMatrix (from <see cref="CameraColorMatrix.BuildCameraToXyzD50"/>)</item>
-    ///   <item>D = diag(1/n_r, 1/n_g, 1/n_b) white balance from <see cref="DngShared.AsShotNeutral"/></item>
-    ///   <item>AB = AnalogBalance diagonal (from <see cref="DngShared.AnalogBalance"/>; defaults to identity)</item>
-    ///   <item>CC = CameraCalibration (from the closest calibration illuminant; defaults to identity)</item>
-    /// </list>
-    /// </para>
+    /// <para>Native <c>dng_color_spec</c> with a forward matrix:
+    /// <c>cameraToPCS = FM × inv(diag(refCameraWhite)) × inv(AB × CC)</c>, where
+    /// <c>refCameraWhite = inv(AB × CC) × cameraWhite</c> and
+    /// <c>cameraWhite = ColorMatrix(white) × XYZ(white)</c>, normalised by its largest entry and pinned to [0.001, 1].
+    /// The white point is solved from <see cref="DngShared.AsShotNeutral"/> (native <c>NeutralToXY</c>),
+    /// else taken from <see cref="DngShared.AsShotWhiteXy"/>.</para>
+    ///
+    /// <para>With no white tag the white point is D55, as native uses (dng_render.cpp). Profiles without a
+    /// forward matrix use the ColorMatrix-only camera-to-PCS (native's <c>fPCStoCamera</c> branch).</para>
     /// </summary>
     public static DngMatrix ResolveCameraToXyzD50(DngCameraProfile? profile, DngShared shared)
     {
         ArgumentNullException.ThrowIfNull(shared);
 
-        if (profile is null || profile.Illuminants.Count == 0)
+        if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null))
             return DngMatrix.Identity3x3();
 
-        double asShotKelvin = EstimateAsShotKelvin(shared);
+        var white = SelectCameraWhite(profile, shared);
 
-        // FM — ForwardMatrix at the as-shot CCT (interpolated between calibration illuminants).
-        var fm = CameraColorMatrix.BuildCameraToXyzD50(profile, asShotKelvin);
+        var fi = CameraWhitePoint.FindXyzToCamera(profile, shared, white);
+        if (fi.ForwardMatrix is null)
+            return CameraWhitePoint.CameraToPcsFromColorMatrix(fi.ColorMatrix, white);
 
-        // White balance diagonal: D = diag(1/n_r, 1/n_g, 1/n_b).
-        // Neutral values in (0, 1], max entry = 1.0; reciprocal = per-channel WB gain.
-        //
-        // AsShotNeutral and AsShotWhiteXY are mutually exclusive per spec 6.4;
-        // when only AsShotWhiteXY is present we must derive an equivalent
-        // camera-space neutral by projecting its xy chromaticity back through
-        // the (as-yet-unbalanced) forward matrix — mirroring the inverse of
-        // DngNegative.SolveAsShotNeutralKelvin's forward projection. Skipping
-        // this (returning `fm` unscaled) leaves the raw camera-space channel
-        // imbalance in the output, which for most Bayer sensors manifests as
-        // a strong green cast plus apparent underexposure (green is usually
-        // the strongest raw channel and red/blue are heavily under-scaled).
-        DngVector? neutral = shared.AsShotNeutral;
-        if (neutral is null && shared.AsShotWhiteXy is { } whiteXy)
-        {
-            var xyz = whiteXy.ToXyz();
-            try
-            {
-                var invFm = DngMatrix.Invert(fm);
-                var derived = invFm * xyz;
-                double maxXy = derived.MaxEntry();
-                if (maxXy > 0.0)
-                {
-                    derived.Scale(1.0 / maxXy);
-                    neutral = derived;
-                }
-            }
-            catch
-            {
-                // Degenerate forward matrix — fall through to the "no WB" path below.
-            }
-        }
+        var cw = CameraWhiteFor(fi, white);
 
-        if (neutral is not { } resolvedNeutral || resolvedNeutral.Count < 3
-            || resolvedNeutral[0] <= 0 || resolvedNeutral[1] <= 0 || resolvedNeutral[2] <= 0)
-        {
-            return fm; // No neutral available — FM without WB (rare; most DNGs have one or the other).
-        }
+        var abcc = CameraWhitePoint.AnalogBalanceMatrix(shared) * (fi.CameraCalibration ?? DngMatrix.Identity3x3());
+        var individualToReference = DngMatrix.Invert(abcc);
+        var refCameraWhite = individualToReference * cw;
 
-        var wbDiag = DngMatrix.Diagonal3x3(
-            1.0 / resolvedNeutral[0],
-            1.0 / resolvedNeutral[1],
-            1.0 / resolvedNeutral[2]);
+        return fi.ForwardMatrix * DngMatrix.Invert(refCameraWhite.AsDiagonal()) * individualToReference;
+    }
 
-        // inv(AB × CC): analog balance × camera calibration correction.
-        // Use the calibration illuminant closest to the as-shot CCT.
-        Span<double> kelvins = stackalloc double[profile.Illuminants.Count];
-        for (int i = 0; i < profile.Illuminants.Count; i++)
-            kelvins[i] = profile.Illuminants[i].Kelvin;
-        var (loIdx, _) = ColorSpec.PickIlluminants(asShotKelvin, kelvins);
-        var refIlluminant = profile.Illuminants[loIdx];
+    /// <summary>
+    /// Camera white at the white point (native <c>fCameraWhite</c>): <c>ColorMatrix(white) × XYZ(white)</c>,
+    /// normalised to max 1 and pinned to [0.001, 1].
+    /// </summary>
+    private static DngVector CameraWhiteFor(CameraWhitePoint.Interpolated fi, XyCoord white)
+    {
+        var cameraWhite = fi.ColorMatrix * white.ToXyz();
+        double maxWhite = cameraWhite.MaxEntry();
+        var cw = new DngVector(3);
+        for (int i = 0; i < 3; i++)
+            cw[i] = System.Math.Clamp(cameraWhite[i] / maxWhite, 0.001, 1.0);
+        return cw;
+    }
 
-        var abCc = DngMatrix.Identity3x3();
-        if (refIlluminant.CameraCalibration is { } cc)
-        {
-            var ab = shared.AnalogBalance is { } abVec && abVec.Count >= 3
-                ? DngMatrix.Diagonal3x3(abVec[0], abVec[1], abVec[2])
-                : DngMatrix.Identity3x3();
-            abCc = ab * cc;
-        }
+    /// <summary>
+    /// The camera white the renderer clips camera values to (native <c>fCameraWhite</c>). Identity (1,1,1)
+    /// when there is no colour matrix to derive it from.
+    /// </summary>
+    public static DngVector ResolveCameraWhite(DngCameraProfile? profile, DngShared shared)
+    {
+        ArgumentNullException.ThrowIfNull(shared);
+        if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null))
+            return DngVector.Of(1.0, 1.0, 1.0);
+        var white = SelectCameraWhite(profile, shared);
+        return CameraWhiteFor(CameraWhitePoint.FindXyzToCamera(profile, shared, white), white);
+    }
 
-        DngMatrix invAbCc;
-        try
-        {
-            invAbCc = DngMatrix.Invert(abCc);
-        }
-        catch
-        {
-            invAbCc = DngMatrix.Identity3x3(); // degenerate CC — use identity
-        }
+    /// <summary>
+    /// The white point the render uses (native <c>dng_color_spec::WhiteXY</c> as dng_render.cpp sets it): the
+    /// as-shot neutral solved to a chromaticity with AnalogBalance and CameraCalibration included, else
+    /// AsShotWhiteXY, else D55. Null when the profile has no colour matrix to solve with.
+    /// </summary>
+    public static XyCoord? ResolveWhiteXy(DngCameraProfile? profile, DngShared shared)
+    {
+        ArgumentNullException.ThrowIfNull(shared);
+        if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null)) return null;
+        return SelectCameraWhite(profile, shared);
+    }
 
-        // Final: FM × D × inv(AB × CC)
-        return fm * wbDiag * invAbCc;
+    /// <summary>
+    /// The white point native uses (dng_render.cpp): the neutral solved to a chromaticity, else
+    /// AsShotWhiteXY, else D55.
+    /// </summary>
+    private static XyCoord SelectCameraWhite(DngCameraProfile profile, DngShared shared)
+    {
+        if (shared.AsShotNeutral is { } neutral && neutral.Count == 3 && neutral.MaxEntry() > 0.0)
+            return CameraWhitePoint.NeutralToXy(profile, shared, neutral);
+        if (shared.AsShotWhiteXy is { } xy && xy.IsValid)
+            return xy;
+        return XyCoord.D55;
     }
 
     // ── Rendering ──────────────────────────────────────────────────────────────
@@ -288,6 +279,19 @@ public static class Stage3Renderer
     /// Applied in linear ProPhoto-RGB reference space, before exposure and
     /// tone curve — matching native pipeline ordering. Forces the scalar
     /// (non-SIMD) path when present.</param>
+    /// <param name="ramp">Optional exposure ramp (native <c>dng_function_exposure_ramp</c>). When set it replaces the plain <paramref name="baselineExposure"/> scale.</param>
+    /// <param name="exposureTone">Optional negative-exposure darkening applied before <paramref name="toneCurve"/> (native <c>dng_function_exposure_tone</c>).</param>
+    /// <param name="lookTable">Optional look table (ProfileLookTable), applied on the native path after exposure and before the tone curve.</param>
+    /// <param name="gainMap">Optional profile gain table map, applied on the native path after HSV and before exposure.</param>
+    /// <param name="gainArea">Uncropped Stage 3 bounds the map is positioned over (defaults to this image's bounds).</param>
+    /// <param name="gainOffsetX">Offset from this image's columns to the uncropped column (crop origin plus bounds).</param>
+    /// <param name="gainOffsetY">Offset from this image's rows to the uncropped row.</param>
+    /// <param name="rgbTables">Masked RGB tables (RGBTables entries, background and named), applied after the tone curve on the native path.</param>
+    /// <param name="creativeLookTable">Optional creative look table (<see cref="CreativeLook"/>), applied right after <paramref name="lookTable"/>.</param>
+    /// <param name="cameraWhite">Per-channel camera white: camera values are clipped to it before the camera-to-ProPhoto matrix (native). Null means no clip.</param>
+    /// <param name="recoverHighlights">Not native: rebuild saturated channels instead of the camera-white clip, and a soft shoulder after exposure (<see cref="HighlightRecovery"/>). SDR native order only: ignored for HDR (overrange) and the legacy order.</param>
+    /// <param name="overrange">HDR profile: keep values above 1 and apply the overrange encode/decode brackets (native supportOverrange). Implies the native order.</param>
+    /// <param name="nativeSdrTone">True for SDR output in native order: the ramp replaces the plain scale and the tone curve runs on ProPhoto with the hue-preserving rule.</param>
     /// <returns>Float32 three-plane linear RGB image in the selected output space (unbounded range; caller clips).</returns>
     public static SimpleImage Render(
         DngImage stage3,
@@ -296,7 +300,20 @@ public static class Stage3Renderer
         Func<double, double>? toneCurve = null,
         DngHost? host = null,
         OutputColorSpace colorSpace = OutputColorSpace.Srgb,
-        HueSatMap? hueSatMap = null)
+        HueSatMap? hueSatMap = null,
+        ExposureRamp? ramp = null,
+        ExposureTone? exposureTone = null,
+        bool nativeSdrTone = false,
+        HueSatMap? lookTable = null,
+        bool overrange = false,
+        GainTableMap? gainMap = null,
+        DngRect? gainArea = null,
+        int gainOffsetX = 0,
+        int gainOffsetY = 0,
+        MaskedRgbTablesApplier? rgbTables = null,
+        DngVector? cameraWhite = null,
+        HueSatMap? creativeLookTable = null,
+        bool recoverHighlights = false)
     {
         ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(cameraToXyzD50);
@@ -304,7 +321,29 @@ public static class Stage3Renderer
         double exposureScale = System.Math.Pow(2.0, baselineExposure);
         var output = new SimpleImage(stage3.Bounds, 3, PixelType.Float32);
 
-        if (hueSatMap is null)
+        // Native SDR order (dng_render.cpp): the exposure ramp replaces the plain
+        // scale, then the tone curve runs on the ProPhoto triple with the
+        // hue-preserving max/min/mid rule (DoBaselineRGBTone). The legacy order
+        // (HDR, and direct callers that do not opt in) applies the curve per
+        // channel after the output matrix, exactly as before.
+        bool native = nativeSdrTone || overrange;
+        Func<double, double>? exposureFunc = null;
+        Func<double, double>? toneChain = toneCurve;
+        if (native)
+        {
+            exposureFunc = ramp is null ? null : ramp.Evaluate;
+            if (exposureTone is not null)
+            {
+                var inner = toneCurve;
+                toneChain = x =>
+                {
+                    double y = System.Math.Clamp(exposureTone.Evaluate(x), 0.0, 1.0);
+                    return inner is null ? y : inner(y);
+                };
+            }
+        }
+
+        if (hueSatMap is null && !native)
         {
             var combined = CameraToOutputSpace(cameraToXyzD50, colorSpace);
             var task = new RenderTask(stage3, output, combined, exposureScale, toneCurve,
@@ -313,19 +352,51 @@ public static class Stage3Renderer
         }
         else
         {
-            // Split camera→output into camera→ProPhotoRGB (apply HueSatMap
-            // here, matching the native reference-RGB stage) and a fixed
-            // ProPhotoRGB→output matrix. Mathematically equivalent to the
-            // single combined matrix above when no HueSatMap is present.
+            // Split camera→output into camera→ProPhotoRGB and a fixed
+            // ProPhotoRGB→output matrix, so the HueSatMap and tone run in ProPhoto.
             var cameraToProPhoto = CameraToOutputSpace(cameraToXyzD50, OutputColorSpace.ProPhotoRgb);
             var proPhotoToOutput = ProPhotoToOutputSpace(colorSpace);
             var task = new HueSatMapRenderTask(stage3, output, cameraToProPhoto, proPhotoToOutput,
-                                                hueSatMap, exposureScale, toneCurve,
-                                                host?.MaxTileEdgePixels ?? 256);
+                                                hueSatMap, exposureScale, exposureFunc, toneChain,
+                                                native, lookTable, creativeLookTable, overrange,
+                                                gainMap, gainArea ?? stage3.Bounds, gainOffsetX, gainOffsetY,
+                                                System.Math.Pow(2.0, baselineExposure), rgbTables,
+                                                cameraWhite ?? DngVector.Of(1.0, 1.0, 1.0), recoverHighlights && native && !overrange, host?.MaxTileEdgePixels ?? 256);
             AreaTaskRunner.Run(task, stage3.Bounds, host);
         }
 
         return output;
+    }
+
+    /// <summary>
+    /// Hue-preserving tone curve on an RGB triple, as native
+    /// <c>RefBaselineRGBTone</c> (dng_reference.cpp): the curve is applied to the
+    /// max and min channels, and the middle channel is interpolated between them
+    /// by its position. Inputs are pinned to 0..1 first (SDR only).
+    /// </summary>
+    public static void RgbTone(ref double r, ref double g, ref double b, Func<double, double> curve)
+    {
+        r = Pin01(r);
+        g = Pin01(g);
+        b = Pin01(b);
+
+        double mx = System.Math.Max(r, System.Math.Max(g, b));
+        double mn = System.Math.Min(r, System.Math.Min(g, b));
+        if (mx <= mn)
+        {
+            double c = curve(mx);
+            r = g = b = c;
+            return;
+        }
+
+        double tmx = curve(mx);
+        double tmn = curve(mn);
+        r = Map(r);
+        g = Map(g);
+        b = Map(b);
+
+        double Map(double x) => x == mx ? tmx : x == mn ? tmn : tmn + (tmx - tmn) * (x - mn) / (mx - mn);
+        static double Pin01(double x) => double.IsNaN(x) ? 0.0 : System.Math.Clamp(x, 0.0, 1.0);
     }
 
     // ── sRGB gamma & quantize helpers ──────────────────────────────────────────
@@ -342,6 +413,10 @@ public static class Stage3Renderer
         return 1.055 * System.Math.Pow(linear, 1.0 / 2.4) - 0.055;
     }
 
+    /// <summary>Inverse of <see cref="SrgbGamma"/>: an sRGB-encoded value back to linear.</summary>
+    public static double SrgbLinear(double encoded) =>
+        encoded <= 0.04045 ? encoded / 12.92 : System.Math.Pow((encoded + 0.055) / 1.055, 2.4);
+
     /// <summary>
     /// Clamp, apply sRGB gamma, and quantize a float pixel buffer to a UInt8
     /// interleaved byte buffer suitable for JPEG / WebP encoding.
@@ -353,8 +428,9 @@ public static class Stage3Renderer
     /// <param name="src">Float32 linear-sRGB SimpleImage.</param>
     /// <param name="dest">Pre-allocated byte buffer (must be width×height×3 bytes).</param>
     /// <param name="host">Optional host for cancellation and thread count.</param>
+    /// <param name="linearOutput">True writes linear light clipped to 0..1 (HDR output) instead of sRGB.</param>
     /// <returns>Span over <paramref name="dest"/> filled with gamma-encoded UInt8 pixels.</returns>
-    public static Span<byte> GammaAndQuantize(SimpleImage src, byte[] dest, DngHost? host = null)
+    public static Span<byte> GammaAndQuantize(SimpleImage src, byte[] dest, DngHost? host = null, bool linearOutput = false)
     {
         ArgumentNullException.ThrowIfNull(src);
         ArgumentNullException.ThrowIfNull(dest);
@@ -386,7 +462,8 @@ public static class Stage3Renderer
                 int d = destRow + (int)p;
                 for (int c = 0; c < w; c++, d += 3)
                 {
-                    double g = SrgbGamma(System.Math.Clamp((double)floats[off + c * colStep], 0.0, 1.0));
+                    double v = System.Math.Clamp((double)floats[off + c * colStep], 0.0, 1.0);
+                    double g = linearOutput ? v : SrgbGamma(v);
                     dest[d] = (byte)(g * 255.0 + 0.5);
                 }
             }
@@ -584,12 +661,28 @@ public static class Stage3Renderer
         SimpleImage dst,
         DngMatrix cameraToProPhoto,
         DngMatrix proPhotoToOutput,
-        HueSatMap hueSatMap,
+        HueSatMap? hueSatMap,
         double exposureScale,
+        Func<double, double>? exposureFunc,
         Func<double, double>? toneCurve,
+        bool toneInProPhoto,
+        HueSatMap? lookTable,
+        HueSatMap? creativeLookTable,
+        bool overrange,
+        GainTableMap? gainMap,
+        DngRect gainArea,
+        int gainOffsetX,
+        int gainOffsetY,
+        double gainExposure,
+        MaskedRgbTablesApplier? rgbTables,
+        DngVector cameraWhite,
+        bool recoverHighlights,
         int tileEdge) : IAreaTask
     {
         public DngPoint MaxTileSize(DngPoint imageSize) => new(tileEdge, tileEdge);
+
+        // Native clips each camera channel to its camera white before the camera-to-ProPhoto matrix.
+        private readonly double _clipR = cameraWhite[0], _clipG = cameraWhite[1], _clipB = cameraWhite[2];
 
         public void Process(int threadIndex, DngRect tile)
         {
@@ -617,7 +710,7 @@ public static class Stage3Renderer
 
                     for (int k = 0; k < count; k++)
                     {
-                        Transform(rIn[k], gIn[k], bIn[k], out double or, out double og, out double ob);
+                        Transform(rIn[k], gIn[k], bIn[k], tile.L + k + gainOffsetX, row + gainOffsetY, out double or, out double og, out double ob);
                         rOut[k] = (float)or;
                         gOut[k] = (float)og;
                         bOut[k] = (float)ob;
@@ -639,7 +732,7 @@ public static class Stage3Renderer
                     double cg = BinaryPrimitives.ReadSingleLittleEndian(srcBytes.Slice((int)off1, 4));
                     double cb = BinaryPrimitives.ReadSingleLittleEndian(srcBytes.Slice((int)off2, 4));
 
-                    Transform(cr, cg, cb, out double or, out double og, out double ob);
+                    Transform(cr, cg, cb, col + gainOffsetX, row + gainOffsetY, out double or, out double og, out double ob);
 
                     long doff0 = dstTile.OffsetBytes(row, col, 0);
                     long doff1 = dstTile.OffsetBytes(row, col, 1);
@@ -665,28 +758,109 @@ public static class Stage3Renderer
         /// (reference space) → HSV hue/sat/value correction (spec 6.3.7) →
         /// output space → baseline exposure → optional tone curve.
         /// </summary>
+        private static double PinUnit(double x) => double.IsNaN(x) ? 0.0 : System.Math.Clamp(x, 0.0, 1.0);
+
+        private static double PinPositive(double x) => double.IsNaN(x) ? 0.0 : System.Math.Max(x, 0.0);
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private void Transform(double cr, double cg, double cb, out double or, out double og, out double ob)
+        private void Transform(double cr, double cg, double cb, int px, int py, out double or, out double og, out double ob)
         {
-            double pr = _a00 * cr + _a01 * cg + _a02 * cb;
-            double pg = _a10 * cr + _a11 * cg + _a12 * cb;
-            double pb = _a20 * cr + _a21 * cg + _a22 * cb;
-
-            hueSatMap.Apply(ref pr, ref pg, ref pb);
-
-            or = _b00 * pr + _b01 * pg + _b02 * pb;
-            og = _b10 * pr + _b11 * pg + _b12 * pb;
-            ob = _b20 * pr + _b21 * pg + _b22 * pb;
-
-            or *= exposureScale;
-            og *= exposureScale;
-            ob *= exposureScale;
-
-            if (toneCurve is not null)
+            // Native RefBaselineABCtoRGB: clip to camera white, convert, then pin ProPhoto to [0, 1].
+            double pr, pg, pb;
+            if (recoverHighlights)
             {
-                or = toneCurve(or);
-                og = toneCurve(og);
-                ob = toneCurve(ob);
+                // Not native: rebuild saturated channels and keep the rest, then pin only below.
+                HighlightRecovery.Reconstruct(ref cr, ref cg, ref cb, _clipR, _clipG, _clipB);
+                pr = PinPositive(_a00 * cr + _a01 * cg + _a02 * cb);
+                pg = PinPositive(_a10 * cr + _a11 * cg + _a12 * cb);
+                pb = PinPositive(_a20 * cr + _a21 * cg + _a22 * cb);
+            }
+            else
+            {
+                cr = System.Math.Min(cr, _clipR);
+                cg = System.Math.Min(cg, _clipG);
+                cb = System.Math.Min(cb, _clipB);
+                pr = PinUnit(_a00 * cr + _a01 * cg + _a02 * cb);
+                pg = PinUnit(_a10 * cr + _a11 * cg + _a12 * cb);
+                pb = PinUnit(_a20 * cr + _a21 * cg + _a22 * cb);
+            }
+
+            hueSatMap?.Apply(ref pr, ref pg, ref pb, overrange);
+
+            // Gain table map: after HSV, before exposure (native order). Native-path only.
+            if (toneInProPhoto && gainMap is not null)
+                GainTableMapApplier.Apply(ref pr, ref pg, ref pb, px, py, gainArea, gainExposure, gainMap, overrange || recoverHighlights);
+
+            if (toneInProPhoto)
+            {
+                // Native order: exposure (ramp or scale), then the hue-preserving tone
+                // on ProPhoto, then the output matrix (dng_render.cpp).
+                if (exposureFunc is not null)
+                {
+                    pr = exposureFunc(pr);
+                    pg = exposureFunc(pg);
+                    pb = exposureFunc(pb);
+                }
+                else
+                {
+                    pr *= exposureScale;
+                    pg *= exposureScale;
+                    pb *= exposureScale;
+                }
+
+                // Recovered highlights: a soft shoulder instead of the ramp's clip at 1 (not native).
+                if (recoverHighlights && !overrange)
+                    HighlightRecovery.Shoulder(ref pr, ref pg, ref pb);
+
+                // Look table after exposure and before the tone curve (dng_render.cpp).
+                lookTable?.Apply(ref pr, ref pg, ref pb, overrange);
+                // A creative look's table (render option, not native) right after the profile's.
+                creativeLookTable?.Apply(ref pr, ref pg, ref pb, overrange);
+
+                if (toneCurve is not null)
+                {
+                    if (overrange)
+                    {
+                        // Native DoBaselineRGBToneOverrange: pin, encode, tone in the encoded domain, decode.
+                        double er = HdrEncoding.Encode(System.Math.Max(pr, 0.0));
+                        double eg = HdrEncoding.Encode(System.Math.Max(pg, 0.0));
+                        double eb = HdrEncoding.Encode(System.Math.Max(pb, 0.0));
+                        Stage3Renderer.RgbTone(ref er, ref eg, ref eb, toneCurve);
+                        pr = HdrEncoding.Decode(er);
+                        pg = HdrEncoding.Decode(eg);
+                        pb = HdrEncoding.Decode(eb);
+                    }
+                    else
+                    {
+                        Stage3Renderer.RgbTone(ref pr, ref pg, ref pb, toneCurve);
+                    }
+                }
+
+                // Background RGB table: after the tone curve, before the output matrix (dng_render.cpp).
+                rgbTables?.Apply(ref pr, ref pg, ref pb, py, px, overrange);
+
+                or = _b00 * pr + _b01 * pg + _b02 * pb;
+                og = _b10 * pr + _b11 * pg + _b12 * pb;
+                ob = _b20 * pr + _b21 * pg + _b22 * pb;
+            }
+            else
+            {
+                // Legacy order (HDR and direct callers): output matrix, scale, then the
+                // curve per channel in output space.
+                or = _b00 * pr + _b01 * pg + _b02 * pb;
+                og = _b10 * pr + _b11 * pg + _b12 * pb;
+                ob = _b20 * pr + _b21 * pg + _b22 * pb;
+
+                or *= exposureScale;
+                og *= exposureScale;
+                ob *= exposureScale;
+
+                if (toneCurve is not null)
+                {
+                    or = toneCurve(or);
+                    og = toneCurve(og);
+                    ob = toneCurve(ob);
+                }
             }
         }
     }

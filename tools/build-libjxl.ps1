@@ -92,7 +92,15 @@ if ($IsWindows) {
             Select-Object -First 1
     }
     if (-not $cmake -or -not (Test-Path $cmake)) { $cmake = 'cmake' }   # last resort
-    $cmakeArgs += '-G', 'Visual Studio 17 2022', '-A', 'x64'
+    # Pick the generator for the installed Visual Studio: VS 2026 (major 18) uses its own generator;
+    # VS 2022 (major 17) uses the 2022 one. The v143/v145 toolset follows the generator.
+    $vsMajor = $null
+    if (Test-Path $vswhere) {
+        $vsVersion = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild -property installationVersion 2>$null
+        if ($vsVersion) { $vsMajor = [int]($vsVersion.Split('.')[0]) }
+    }
+    $generator = if ($vsMajor -ge 18) { 'Visual Studio 18 2026' } else { 'Visual Studio 17 2022' }
+    $cmakeArgs += '-G', $generator, '-A', 'x64'
 } else {
     $cmake = 'cmake'
 }

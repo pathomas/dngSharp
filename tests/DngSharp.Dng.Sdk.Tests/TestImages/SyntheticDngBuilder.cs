@@ -1,6 +1,7 @@
 using DngSharp.Dng.Sdk.Codecs;
 using DngSharp.Dng.Sdk.Pixels;
 using DngSharp.Dng.Sdk.Primitives;
+using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Tiff;
 using DngSharp.Dng.Sdk.Writer;
 
@@ -163,7 +164,8 @@ public static class SyntheticDngBuilder
         int height,
         uint planes,
         bool bigEndian = false,
-        Action<TiffIfdToWrite, bool>? configureIfd = null)
+        Action<TiffIfdToWrite, bool>? configureIfd = null,
+        byte[]? dngVersion = null)
     {
         var bounds = new DngRect(0, 0, height, width);
         var srcBytes = new byte[interleavedPixels.Length * 2];
@@ -204,7 +206,7 @@ public static class SyntheticDngBuilder
         // the identity matrix (camera space == XYZ) so the rendered gradient
         // stays neutral gray. Deliberately no ProfileToneCurve tag — this
         // exercises the default (no-embedded-curve) fallback path.
-        ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, [1, 4, 0, 0]));
+        ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGVersion, dngVersion ?? [1, 4, 0, 0]));
         ifd.Entries.Add(TagBuilder.Bytes(DngTagCode.DNGBackwardVersion, [1, 0, 0, 0]));
         ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.UniqueCameraModel, "DngSharp.Dng.Sdk Synthetic Test Camera"));
         ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.Make, "DngSharp.Dng.Sdk"));
@@ -235,7 +237,108 @@ public static class SyntheticDngBuilder
     // TiffWriter's deferred-blob offset patching happens after Write()
     // returns (mirrors the pattern in TiffWriterRoundTripTests); collected
     // here and applied immediately after each Write() call above.
-    private static readonly List<(long Pos, uint Value, bool BigEndian)> Patches = [];
+    // Per-thread: xUnit runs test classes in parallel, and a shared list let two builds apply each
+    // other's offset patches (a truncated DNG and a flaky copier test).
+    [ThreadStatic] private static List<(long Pos, uint Value, bool BigEndian)>? _patches;
+    /// <summary>One semantic mask for <see cref="BuildLinearRawDngWithSemanticMasks"/>.</summary>
+    /// <param name="Name">SemanticName; null writes no tag.</param>
+    /// <param name="InstanceId">SemanticInstanceID; null writes no tag.</param>
+    /// <param name="Width">Mask width in pixels.</param>
+    /// <param name="Height">Mask height in pixels.</param>
+    /// <param name="Pixels8">One byte per pixel, row-major, Width*Height bytes.</param>
+    /// <param name="SubArea">MaskSubArea: (top, left) origin and the whole-image width and height; null writes no tag.</param>
+    /// <param name="PlanarConfig2">Writes PlanarConfiguration = 2 (planar), which the reader does not support.</param>
+    /// <param name="SubAreaAsShort">Writes MaskSubArea as SHORT instead of LONG, which native rejects.</param>
+    public sealed record SemanticMaskSpec(
+        string? Name,
+        string? InstanceId,
+        int Width,
+        int Height,
+        byte[] Pixels8,
+        (uint Top, uint Left, uint WholeWidth, uint WholeHeight)? SubArea = null,
+        bool PlanarConfig2 = false,
+        bool SubAreaAsShort = false);
+
+    /// <summary>
+    /// A <paramref name="size"/>x<paramref name="size"/> LinearRaw DNG whose IFD 0 lists the given
+    /// semantic masks as SubIFDs (NewSubFileType SemanticMask). The main image is zero-filled.
+    /// </summary>
+    public static byte[] BuildLinearRawDngWithSemanticMasks(
+        int size,
+        IReadOnlyList<SemanticMaskSpec> masks,
+        bool bigEndian = false,
+        MaskedRgbTables? rgbTables = null,
+        byte[]? dngVersion = null,
+        ushort[]? mainPixels = null,
+        Action<TiffIfdToWrite, bool>? configureIfd = null)
+    {
+        var pixels = mainPixels ?? new ushort[size * size * 3];
+        return BuildLinearRawDng(pixels, size, size, planes: 3, bigEndian: bigEndian, dngVersion: dngVersion, configureIfd: (ifd, be) =>
+        {
+            configureIfd?.Invoke(ifd, be);
+            if (rgbTables is not null)
+            {
+                var tag = rgbTables.ToBytes(be);
+                ifd.Entries.Add(new TiffEntryToWrite
+                {
+                    Tag = DngTagCode.RGBTables,
+                    Type = TiffDataType.Undefined,
+                    Count = (uint)tag.Length,
+                    Payload = tag,
+                });
+            }
+            if (masks.Count == 0) return;
+            var subs = masks.Select(m => BuildSemanticMaskIfd(m, be)).ToList();
+            ifd.Entries.Add(new TiffEntryToWrite
+            {
+                Tag = DngTagCode.SubIFDs,
+                Type = TiffDataType.Long,
+                Count = (uint)subs.Count,
+                Payload = ReadOnlyMemory<byte>.Empty,
+                SubIfds = subs,
+            });
+        });
+    }
+
+    private static TiffIfdToWrite BuildSemanticMaskIfd(SemanticMaskSpec m, bool be)
+    {
+        var ifd = new TiffIfdToWrite();
+        var blob = new DeferredBlob { Bytes = m.Pixels8 };
+        ifd.Blobs.Add(blob);
+
+        ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.NewSubFileType, (uint)NewSubFileType.SemanticMask, be));
+        ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.ImageWidth, (uint)m.Width, be));
+        ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.ImageLength, (uint)m.Height, be));
+        ifd.Entries.Add(TagBuilder.UInt16Array(DngTagCode.BitsPerSample, [8], be));
+        ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.Compression, (ushort)Compression.Uncompressed, be));
+        // Native requires PhotometricMask (52527) for a semantic mask (dng_ifd.cpp, NewSubFileType check).
+        ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.PhotometricInterpretation, (ushort)Photometric.PhotometricMask, be));
+        ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.SamplesPerPixel, 1, be));
+        if (m.PlanarConfig2)
+            ifd.Entries.Add(TagBuilder.UInt16(DngTagCode.PlanarConfiguration, 2, be));
+        ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.RowsPerStrip, (uint)m.Height, be));
+        ifd.Entries.Add(TagBuilder.UInt32(DngTagCode.StripByteCounts, (uint)m.Pixels8.Length, be));
+        ifd.Entries.Add(new TiffEntryToWrite
+        {
+            Tag = DngTagCode.StripOffsets,
+            Type = TiffDataType.Long,
+            Count = 1,
+            Payload = new byte[4],
+            OffsetSlotCallback = slotPos =>
+                blob.OffsetWriters.Add(absoluteOffset => Patches.Add((slotPos, (uint)absoluteOffset, be))),
+        });
+
+        if (m.Name is not null) ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.SemanticName, m.Name));
+        if (m.InstanceId is not null) ifd.Entries.Add(TagBuilder.Ascii(DngTagCode.SemanticInstanceID, m.InstanceId));
+        if (m.SubArea is { } s && m.SubAreaAsShort)
+            ifd.Entries.Add(TagBuilder.UInt16Array(DngTagCode.MaskSubArea,
+                [(ushort)s.Top, (ushort)s.Left, (ushort)s.WholeWidth, (ushort)s.WholeHeight], be));
+        else if (m.SubArea is { } t)
+            ifd.Entries.Add(TagBuilder.UInt32Array(DngTagCode.MaskSubArea, [t.Top, t.Left, t.WholeWidth, t.WholeHeight], be));
+        return ifd;
+    }
+
+    private static List<(long Pos, uint Value, bool BigEndian)> Patches => _patches ??= [];
 
     private static TiffEntryToWrite SRationalMatrix3X3Identity(DngTagCode tag, bool bigEndian)
     {

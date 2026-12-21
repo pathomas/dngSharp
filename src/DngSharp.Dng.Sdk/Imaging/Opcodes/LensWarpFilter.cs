@@ -19,10 +19,11 @@ namespace DngSharp.Dng.Sdk.Imaging.Opcodes;
 /// using a precomputed 32×32-subsample weight table for speed (matches the
 /// native <c>kResampleSubsampleCount2D</c> = 32 convention).</para>
 ///
-/// <para>Runs the whole image as a single "tile" (no tiled area-task
-/// infrastructure in this port yet), so the 4×4 sample window is clamped to
-/// stay within the full source image bounds — equivalent to native's
-/// per-tile clamp when the tile is the entire image.</para>
+/// <para>Tiles the image the way native's area task does (<see cref="TileExtent"/>),
+/// and clamps each source sample's 4×4 window to its tile's own source area
+/// (native <c>dng_filter_warp::SrcArea</c>, padded by the radius). The last
+/// column or row of a tile therefore reads its neighbour, as native does.
+/// The frame is the ActiveArea: the caller passes the image cropped to it.</para>
 /// </summary>
 public static class LensWarpFilter
 {
@@ -128,13 +129,38 @@ public static class LensWarpFilter
         double normRadius = MaxDistanceToRectCorners(squareCenterV, squareCenterH, bounds.T, bounds.L, squareBottom, bounds.R);
         double invNormRadius = 1.0 / normRadius;
 
-        int hMin = bounds.L;
-        int hMax = bounds.R - Width - 1;
-        int vMin = bounds.T;
-        int vMax = bounds.B - Width - 1;
+        (double V, double H) SrcPos(int row, int col, uint plane) =>
+            GetSrcPixelPosition(row, col, plane, warpParams,
+                warpParams.IsRadNop((int)plane), warpParams.IsTanNop((int)plane),
+                centerH, centerV, invNormRadius, normRadius,
+                pixelScaleV, pixelScaleVInv);
 
-        if (hMax < hMin || vMax < vMin)
-            throw new InvalidOperationException("LensWarpFilter: image too small for the bicubic resample window");
+        // Native clamps each source sample to its tile's own source window (dng_filter_warp::ProcessArea),
+        // with tiles laid out as dng_area_task lays them out over this image.
+        int tileH = TileExtent(bounds.B - bounds.T);
+        int tileW = TileExtent(bounds.R - bounds.L);
+        int tilesV = tileH == 0 ? 0 : (bounds.B - bounds.T + tileH - 1) / tileH;
+        int tilesH = tileW == 0 ? 0 : (bounds.R - bounds.L + tileW - 1) / tileW;
+        var windows = new (int HMin, int HMax, int VMin, int VMax)[tilesV, tilesH];
+
+        for (int ty = 0; ty < tilesV; ty++)
+            for (int tx = 0; tx < tilesH; tx++)
+            {
+                var tile = new DngRect(
+                    bounds.T + ty * tileH,
+                    bounds.L + tx * tileW,
+                    System.Math.Min(bounds.T + (ty + 1) * tileH, bounds.B),
+                    System.Math.Min(bounds.L + (tx + 1) * tileW, bounds.R));
+
+                var area = NativeSourceArea(tile, bounds, src.Planes, SrcPos);
+                int hMin = area.L, hMax = area.R - Width - 1;
+                int vMin = area.T, vMax = area.B - Width - 1;
+
+                if (hMax < hMin || vMax < vMin)
+                    throw new InvalidOperationException("LensWarpFilter: empty source area for a tile (image too small for the bicubic resample window)");
+
+                windows[ty, tx] = (hMin, hMax, vMin, vMax);
+            }
 
         var srcBuf = src.Buffer;
         var dstBuf = dst.Buffer;
@@ -151,8 +177,12 @@ public static class LensWarpFilter
 
                 for (int dstRow = rowStart; dstRow < rowEnd; dstRow++)
                 {
+                    int tileRow = (dstRow - bounds.T) / tileH;
+
                     for (int dstCol = bounds.L; dstCol < bounds.R; dstCol++)
                     {
+                        var (hMin, hMax, vMin, vMax) = windows[tileRow, (dstCol - bounds.L) / tileW];
+
                         (double srcV, double srcH) = GetSrcPixelPosition(
                             dstRow, dstCol, plane, warpParams, isRadNop, isTanNop,
                             centerH, centerV, invNormRadius, normRadius,
@@ -206,6 +236,50 @@ public static class LensWarpFilter
         }
 
         return dst;
+    }
+
+    /// <summary>
+    /// Tile extent used by native's area task (<c>dng_area_task</c>, max tile 256):
+    /// count = ceil(extent / 256), size = ceil(extent / count). Traced 2026-12-18:
+    /// a 9600-wide area gives 253-wide tiles, a 6376-high area gives 256-high tiles.
+    /// </summary>
+    public static int TileExtent(int extent)
+    {
+        if (extent <= 0) return 0;
+        int count = (extent + 255) / 256;
+        return (extent + count - 1) / count;
+    }
+
+    /// <summary>
+    /// Native <c>dng_filter_warp::SrcArea</c>: the source rectangle that a destination tile reads,
+    /// from the mapped tile boundary over all planes, padded by the radius and one more pixel on the
+    /// far side, then clipped to the source image.
+    /// </summary>
+    private static DngRect NativeSourceArea(DngRect tile, DngRect image, uint planes, Func<int, int, uint, (double V, double H)> srcPos)
+    {
+        int xMin = int.MaxValue, xMax = int.MinValue, yMin = int.MaxValue, yMax = int.MinValue;
+
+        for (uint plane = 0; plane < planes; plane++)
+        {
+            for (int c = tile.L; c < tile.R; c++)
+            {
+                yMin = System.Math.Min(yMin, (int)System.Math.Floor(srcPos(tile.T, c, plane).V));
+                yMax = System.Math.Max(yMax, (int)System.Math.Ceiling(srcPos(tile.B - 1, c, plane).V));
+            }
+
+            for (int r = tile.T; r < tile.B; r++)
+            {
+                xMin = System.Math.Min(xMin, (int)System.Math.Floor(srcPos(r, tile.L, plane).H));
+                xMax = System.Math.Max(xMax, (int)System.Math.Ceiling(srcPos(r, tile.R - 1, plane).H));
+            }
+        }
+
+        xMin -= Radius;
+        yMin -= Radius;
+        xMax += Radius + 1;
+        yMax += Radius + 1;
+
+        return DngRect.Intersect(new DngRect(yMin, xMin, yMax, xMax), image);
     }
 
     private static double Lerp(double a, double b, double t) => a + (b - a) * t;

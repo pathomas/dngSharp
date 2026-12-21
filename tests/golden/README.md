@@ -87,3 +87,17 @@ the default (all-cores) run produce identical bytes that match the pins. It
 runs in CI on every checkout — no `dng_validate` or `sample_files` needed.
 After an intentional pipeline change, run the test and copy the `actual:`
 fingerprints from the failure message into the `Golden` table.
+
+## RGB-table fixtures (16–18)
+
+```
+dotnet run --project tools/SyntheticImageGenerator -c Release -- --golden-rgbtables
+```
+
+Writes `16_synthetic_rgbtables_background`, `17_synthetic_rgbtables_weighted` and
+`18_synthetic_rgbtables_sequential` (each `sample.dng`, 256×256, DNG 1.6, with RGBTables;
+17 and 18 also have two semantic masks on the image grid). Capture the native render with
+`dng_validate -tif <folder>\rendered.tif <folder>\sample.dng`. `GoldenRgbTablesDiffTests`
+compares the two and checks that the tables change the render.
+
+The masks are not half resolution: resampling masks to the render grid is not ported yet.

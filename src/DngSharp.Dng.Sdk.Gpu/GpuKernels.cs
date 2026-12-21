@@ -43,10 +43,74 @@ public struct RenderParams
 
     public float ExposureScale;
 
+    /// <summary>Camera white per channel: camera values are clipped to it before the matrix (native).</summary>
+    public float ClipR, ClipG, ClipB;
+
+    /// <summary>Highlight recovery (render option, not native; CPU HighlightRecovery): 1 rebuilds saturated channels
+    /// instead of the camera-white clip, pins ProPhoto only below, and adds the soft shoulder after exposure.</summary>
+    public int Recover;
+
     public int HasHueSatMap;
+    public int NativeTone;
+    public int HasRamp;
+    public float RampBlack;
+    public float RampRadius;
+    public float RampQScale;
+    public float RampSlope;
+    public int RampOverrange;
+    public int ToneNop;
+    public float ToneSlope;
+    public float ToneA;
+    public float ToneB;
+    public float ToneC;
     public int HueDivisions;
     public int SatDivisions;
     public int ValDivisions;
+
+    /// <summary>Look table (ProfileLookTable): after exposure, before the tone curve (native order). 1 when present.</summary>
+    public int HasLook;
+    public int LookHueDivisions;
+    public int LookSatDivisions;
+    public int LookValDivisions;
+
+    /// <summary>Creative look table (render option, not native), right after the look table. 1 when present.
+    /// Its entries follow the look table's in the same buffer, from <see cref="CreativeOffset"/> floats.</summary>
+    public int HasCreative;
+    public int CreativeHueDivisions;
+    public int CreativeSatDivisions;
+    public int CreativeValDivisions;
+    public int CreativeOffset;
+
+    /// <summary>Gain table map (ProfileGainTableMap), applied after the HueSatMap and before exposure (native order).</summary>
+    public int HasGain;
+    public int GainPointsV;
+    public int GainPointsH;
+    public int GainTables;
+    public float GainSpacingV;
+    public float GainSpacingH;
+    public float GainOriginV;
+    public float GainOriginH;
+    public float GainGamma;
+    public float GainW0, GainW1, GainW2, GainW3, GainW4;
+    /// <summary>The map's frame: the uncropped Stage 3 bounds, in absolute coordinates.</summary>
+    public float GainFrameTop;
+    public float GainFrameLeft;
+    public float GainFrameHeight;
+    public float GainFrameWidth;
+    /// <summary>Absolute position of the render window's (0,0) pixel in the uncropped frame.</summary>
+    public int GainOffsetX;
+    public int GainOffsetY;
+
+    /// <summary>Masked RGB tables (after the tone curve, before the output matrix): 1 when present.</summary>
+    public int HasRgb;
+    public int RgbSequential;
+    /// <summary>Number of table entries in the metadata array.</summary>
+    public int RgbCount;
+    /// <summary>Mask grid origin (top, left) and width, in absolute uncropped coordinates; each mask plane is width x height.</summary>
+    public int RgbFrameTop;
+    public int RgbFrameLeft;
+    public int RgbWidth;
+    public int RgbHeight;
 }
 
 /// <summary>Per-launch parameters for <see cref="GpuKernels.ToneMap"/> and <see cref="GpuKernels.GammaQuantize"/>.</summary>
@@ -197,6 +261,11 @@ public static class GpuKernels
         ArrayView<float> hsm,        // 3 floats per entry; length 0 → none
         ArrayView<float> curveIn,    // tone-curve control-point inputs; length 0 → none
         ArrayView<float> curveOut,
+        ArrayView<float> gain,       // gain table map entries (decoded gains); length 0 → none
+        ArrayView<float> rgbSamples, // RGB table samples (normalised), all tables concatenated; length 0 → none
+        ArrayView<float> rgbMeta,    // RgbMetaStride floats per table entry (see RgbMeta* offsets)
+        ArrayView<float> rgbMasks,   // one RgbWidth x RgbHeight plane per masked entry; length 0 → none
+        ArrayView<float> look,       // look table, 3 floats per entry; length 0 → none
         RenderParams p)
     {
         int row = i / p.CropWidth;
@@ -206,35 +275,513 @@ public static class GpuKernels
 
         float r = src[s], g = src[s + srcPlane], b = src[s + 2 * srcPlane];
 
+        // Native RefBaselineABCtoRGB: clip to camera white, convert, then pin ProPhoto to [0, 1].
+        if (p.Recover != 0)
+        {
+            ReconstructGpu(ref r, ref g, ref b, p.ClipR, p.ClipG, p.ClipB);
+        }
+        else
+        {
+            r = XMath.Min(r, p.ClipR);
+            g = XMath.Min(g, p.ClipG);
+            b = XMath.Min(b, p.ClipB);
+        }
         float or = p.A00 * r + p.A01 * g + p.A02 * b;
         float og = p.A10 * r + p.A11 * g + p.A12 * b;
         float ob = p.A20 * r + p.A21 * g + p.A22 * b;
-
         if (p.HasHueSatMap != 0)
         {
-            ApplyHueSatMap(hsm, p, ref or, ref og, ref ob);
+            float top = p.Recover != 0 ? float.MaxValue : 1f;
+            or = XMath.Clamp(or, 0f, top);
+            og = XMath.Clamp(og, 0f, top);
+            ob = XMath.Clamp(ob, 0f, top);
+        }
+
+        // HasHueSatMap = the ProPhoto split is active. HSV only when a table is given.
+        if (p.HasHueSatMap != 0 && hsm.Length > 0)
+            ApplyHueSatMap(hsm, p.HueDivisions, p.SatDivisions, p.ValDivisions, ref or, ref og, ref ob);
+
+        // Gain table map: after the HueSatMap, before exposure (native dng_render order; CPU Stage3Renderer.Transform).
+        if (p.HasGain != 0 && gain.Length > 0)
+            ApplyGainGpu(gain, p, ref or, ref og, ref ob, col + p.GainOffsetX, row + p.GainOffsetY);
+
+        if (p.NativeTone != 0)
+        {
+            // Native SDR order: exposure, the hue-preserving tone on ProPhoto, then the
+            // output matrix. (Ramp and exposure tone are applied per channel and inside the chain.)
+            if (p.HasRamp != 0)
+            {
+                or = RampGpu(or, p);
+                og = RampGpu(og, p);
+                ob = RampGpu(ob, p);
+            }
+            else
+            {
+                or *= p.ExposureScale;
+                og *= p.ExposureScale;
+                ob *= p.ExposureScale;
+            }
+
+            // Recovered highlights: a soft shoulder instead of the ramp's clip at 1 (CPU HighlightRecovery.Shoulder).
+            if (p.Recover != 0)
+                ShoulderGpu(ref or, ref og, ref ob);
+
+            // Look table after exposure and before the tone curve (dng_render.cpp; CPU Stage3Renderer.Transform).
+            if (p.HasLook != 0 && look.Length > 0)
+                ApplyHueSatMap(look, p.LookHueDivisions, p.LookSatDivisions, p.LookValDivisions, ref or, ref og, ref ob);
+            // A creative look's table right after (CPU Stage3Renderer, creativeLookTable).
+            if (p.HasCreative != 0)
+                ApplyHueSatMap(look.SubView(p.CreativeOffset, look.Length - p.CreativeOffset),
+                    p.CreativeHueDivisions, p.CreativeSatDivisions, p.CreativeValDivisions, ref or, ref og, ref ob);
+
+            if (curveIn.Length > 0)
+                RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut, p);
+
+            // Masked RGB tables: after the tone curve, before the output matrix (native order; CPU Stage3Renderer.Transform).
+            if (p.HasRgb != 0 && rgbMeta.Length > 0)
+            {
+                int localRow = row + p.GainOffsetY - p.RgbFrameTop;
+                int localCol = col + p.GainOffsetX - p.RgbFrameLeft;
+                // Off the mask grid the CPU throws; the device leaves the pixel untouched rather than read outside the masks.
+                if (localRow >= 0 && localRow < p.RgbHeight && localCol >= 0 && localCol < p.RgbWidth)
+                    ApplyRgbTablesGpu(rgbSamples, rgbMeta, rgbMasks, p, ref or, ref og, ref ob, localRow * p.RgbWidth + localCol);
+            }
+
             float pr = or, pg = og, pb = ob;
             or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
             og = p.B10 * pr + p.B11 * pg + p.B12 * pb;
             ob = p.B20 * pr + p.B21 * pg + p.B22 * pb;
         }
-
-        or *= p.ExposureScale;
-        og *= p.ExposureScale;
-        ob *= p.ExposureScale;
-
-        if (curveIn.Length > 0)
+        else
         {
-            or = EvaluateCurve(or, curveIn, curveOut);
-            og = EvaluateCurve(og, curveIn, curveOut);
-            ob = EvaluateCurve(ob, curveIn, curveOut);
-        }
+            // Legacy order: output matrix, scale, then the curve per channel in output space.
+            if (p.HasHueSatMap != 0)
+            {
+                float pr = or, pg = og, pb = ob;
+                or = p.B00 * pr + p.B01 * pg + p.B02 * pb;
+                og = p.B10 * pr + p.B11 * pg + p.B12 * pb;
+                ob = p.B20 * pr + p.B21 * pg + p.B22 * pb;
+            }
 
+            or *= p.ExposureScale;
+            og *= p.ExposureScale;
+            ob *= p.ExposureScale;
+
+            if (curveIn.Length > 0)
+            {
+                or = EvaluateCurve(or, curveIn, curveOut);
+                og = EvaluateCurve(og, curveIn, curveOut);
+                ob = EvaluateCurve(ob, curveIn, curveOut);
+            }
+        }
         int dstPlane = p.CropWidth * p.CropHeight;
         dst[i] = or;
         dst[i + dstPlane] = og;
         dst[i + 2 * dstPlane] = ob;
     }
+
+    /// <summary>
+    /// Hue-preserving tone (mirrors <c>Stage3Renderer.RgbTone</c>): the curve is
+    /// applied to the max and min channels, the middle channel is interpolated.
+    /// </summary>
+    private static void RgbToneGpu(ref float r, ref float g, ref float b, ArrayView<float> cin, ArrayView<float> cout, RenderParams p)
+    {
+        if (!(r >= 0f)) r = 0f; if (r > 1f) r = 1f;
+        if (!(g >= 0f)) g = 0f; if (g > 1f) g = 1f;
+        if (!(b >= 0f)) b = 0f; if (b > 1f) b = 1f;
+
+        float mx = XMath.Max(r, XMath.Max(g, b));
+        float mn = XMath.Min(r, XMath.Min(g, b));
+        if (mx <= mn)
+        {
+            float c = ChainGpu(mx, cin, cout, p);
+            r = c; g = c; b = c;
+            return;
+        }
+
+        float tmx = ChainGpu(mx, cin, cout, p);
+        float tmn = ChainGpu(mn, cin, cout, p);
+        r = MapTone(r, mx, mn, tmx, tmn);
+        g = MapTone(g, mx, mn, tmx, tmn);
+        b = MapTone(b, mx, mn, tmx, tmn);
+    }
+
+    // Metadata for one RGB table entry (floats). Keep in step with GpuRenderPipeline.PackRgbTables.
+    public const int RgbMetaStride = 32;
+    public const int RgbMetaDivisions = 0;
+    public const int RgbMetaSampleOffset = 1;
+    public const int RgbMetaGamma = 2;
+    public const int RgbMetaHasEncode = 3;
+    public const int RgbMetaEncode = 4;        // 9 floats, row-major
+    public const int RgbMetaHasDecode = 13;
+    public const int RgbMetaDecode = 14;       // 9 floats, row-major
+    public const int RgbMetaExtendGamut = 23;
+    public const int RgbMetaBackground = 24;
+    public const int RgbMetaMaskPlane = 25;    // index of the mask plane, or -1
+
+    /// <summary>
+    /// Masked RGB tables, per pixel: a port of <c>MaskedRgbTablesApplier.Apply</c> (SDR). Sequential:
+    /// each table in order, blended by its mask, the background taking 1 - min(1, sum of the masks).
+    /// Weighted sum: each masked table at full strength weighted by its mask, the background weighted by
+    /// 1 - min(1, sum), divided by the total weight (<c>RefMaskedRGBTables32</c>).
+    /// </summary>
+    private static void ApplyRgbTablesGpu(ArrayView<float> samples, ArrayView<float> meta, ArrayView<float> masks,
+        RenderParams p, ref float r, ref float g, ref float b, int maskIndex)
+    {
+        int planeSize = p.RgbWidth * p.RgbHeight;
+        if (p.RgbSequential != 0)
+        {
+            float maskSum = 0f;
+            for (int e = 0; e < p.RgbCount; e++)
+            {
+                int plane = (int)meta[e * RgbMetaStride + RgbMetaMaskPlane];
+                if (plane >= 0) maskSum += masks[plane * planeSize + maskIndex];
+            }
+            float background = 1f - XMath.Min(1f, maskSum);
+            for (int e = 0; e < p.RgbCount; e++)
+            {
+                int plane = (int)meta[e * RgbMetaStride + RgbMetaMaskPlane];
+                float m = plane >= 0 ? masks[plane * planeSize + maskIndex] : background;
+                ApplyRgbEntry(samples, meta, e, ref r, ref g, ref b, m);
+            }
+            return;
+        }
+
+        float mSum = 0f, sr = 0f, sg = 0f, sb = 0f;
+        for (int e = 0; e < p.RgbCount; e++)
+        {
+            int plane = (int)meta[e * RgbMetaStride + RgbMetaMaskPlane];
+            if (plane < 0) continue;
+            float m = masks[plane * planeSize + maskIndex];
+            mSum += m;
+            if (m <= 0f) continue;
+            float tr = r, tg = g, tb = b;
+            ApplyRgbEntry(samples, meta, e, ref tr, ref tg, ref tb, 1f);
+            sr += tr * m;
+            sg += tg * m;
+            sb += tb * m;
+        }
+
+        float bgWeight = 1f - XMath.Min(1f, mSum);
+        float br = r, bgv = g, bbv = b;
+        for (int e = 0; e < p.RgbCount; e++)
+            if (meta[e * RgbMetaStride + RgbMetaBackground] != 0f)
+                ApplyRgbEntry(samples, meta, e, ref br, ref bgv, ref bbv, 1f);
+        sr += br * bgWeight;
+        sg += bgv * bgWeight;
+        sb += bbv * bgWeight;
+
+        float norm = 1f / (mSum + bgWeight);
+        r = sr * norm;
+        g = sg * norm;
+        b = sb * norm;
+    }
+
+    /// <summary>One RGB table, SDR: a port of <c>RgbTableTransform.Apply</c> with overrange off.</summary>
+    private static void ApplyRgbEntry(ArrayView<float> samples, ArrayView<float> meta, int e,
+        ref float r, ref float g, ref float b, float m)
+    {
+        int mb = e * RgbMetaStride;
+        int d = (int)meta[mb + RgbMetaDivisions];
+        int soff = (int)meta[mb + RgbMetaSampleOffset];
+        int gamma = (int)meta[mb + RgbMetaGamma];
+        bool hasEncode = meta[mb + RgbMetaHasEncode] != 0f;
+        bool hasDecode = meta[mb + RgbMetaHasDecode] != 0f;
+        bool hasGamut = meta[mb + RgbMetaExtendGamut] != 0f;
+
+        // Sanitise first, then keep the input for the mask blend (as RgbTableTransform.Apply does).
+        r = RgbFinite(r);
+        g = RgbFinite(g);
+        b = RgbFinite(b);
+        float srcR = r, srcG = g, srcB = b;
+
+        float dR = 0f, dG = 0f, dB = 0f;
+        if (hasEncode)
+        {
+            float rr = RgbMat(meta, mb + RgbMetaEncode, 0, r, g, b);
+            float gg = RgbMat(meta, mb + RgbMetaEncode, 1, r, g, b);
+            float bb = RgbMat(meta, mb + RgbMetaEncode, 2, r, g, b);
+            r = RgbPin01(rr);
+            g = RgbPin01(gg);
+            b = RgbPin01(bb);
+            if (hasGamut)
+            {
+                dR = rr - r;
+                dG = gg - g;
+                dB = bb - b;
+            }
+        }
+
+        if (gamma != 0)
+        {
+            r = RgbGammaEncode(gamma, r);
+            g = RgbGammaEncode(gamma, g);
+            b = RgbGammaEncode(gamma, b);
+        }
+
+        RgbLookup(samples, soff, d, r, g, b, out float r0, out float g0, out float b0);
+        r = r0;
+        g = g0;
+        b = b0;
+
+        if (gamma != 0)
+        {
+            r = RgbGammaDecode(gamma, r);
+            g = RgbGammaDecode(gamma, g);
+            b = RgbGammaDecode(gamma, b);
+        }
+
+        if (hasEncode)
+        {
+            if (hasGamut)
+            {
+                r += dR;
+                g += dG;
+                b += dB;
+            }
+            if (hasDecode)
+            {
+                float rDst = RgbMat(meta, mb + RgbMetaDecode, 0, r, g, b);
+                float gDst = RgbMat(meta, mb + RgbMetaDecode, 1, r, g, b);
+                float bDst = RgbMat(meta, mb + RgbMetaDecode, 2, r, g, b);
+                r = RgbPin01(rDst);
+                g = RgbPin01(gDst);
+                b = RgbPin01(bDst);
+            }
+            else
+            {
+                r = RgbPin01(r);
+                g = RgbPin01(g);
+                b = RgbPin01(b);
+            }
+        }
+
+        // Mask blend against the input (native Lerp with the semantic mask).
+        r = srcR + m * (r - srcR);
+        g = srcG + m * (g - srcG);
+        b = srcB + m * (b - srcB);
+    }
+
+    private static float RgbMat(ArrayView<float> meta, int at, int row, float r, float g, float b) =>
+        meta[at + row * 3] * r + meta[at + row * 3 + 1] * g + meta[at + row * 3 + 2] * b;
+
+    /// <summary>Native-style sanitising (<c>RgbTableTransform</c> Finite): NaN becomes 0, infinities are capped at ±1e30.</summary>
+    private static float RgbFinite(float x) => float.IsNaN(x) ? 0f : XMath.Clamp(x, -1e30f, 1e30f);
+
+    /// <summary>Pin to 0..1 (<c>RgbTableTransform</c> Pin01): NaN becomes 0, infinities clamp to the ends.</summary>
+    private static float RgbPin01(float x) => float.IsNaN(x) ? 0f : XMath.Clamp(x, 0f, 1f);
+
+    /// <summary>Encoding gamma (<c>RgbTableTransform</c>): kinds as <c>RgbTableGpuPlan.Gamma*</c>.</summary>
+    private static float RgbGammaEncode(int kind, float x)
+    {
+        switch (kind)
+        {
+            case 1: // sRGB (Stage3Renderer.SrgbGamma of the pinned value)
+                {
+                    float v = RgbPin01(x);
+                    return v <= 0.0031308f ? 12.92f * v : 1.055f * XMath.Pow(v, 1f / 2.4f) - 0.055f;
+                }
+            case 2: return XMath.Pow(XMath.Max(x, 0f), 1f / 1.8f);
+            case 3: return XMath.Pow(XMath.Max(x, 0f), 1f / 2.2f);
+            case 4:
+                {
+                    float v = RgbPin01(x);
+                    return v < 0.018f ? 4.5f * v : 1.099f * XMath.Pow(v, 0.45f) - 0.099f;
+                }
+            default: return x;
+        }
+    }
+
+    /// <summary>Decoding gamma (<c>RgbTableTransform</c>): the inverse of <see cref="RgbGammaEncode"/>.</summary>
+    private static float RgbGammaDecode(int kind, float e)
+    {
+        switch (kind)
+        {
+            case 1:
+                {
+                    float v = RgbPin01(e);
+                    return v <= 0.04045f ? v / 12.92f : XMath.Pow((v + 0.055f) / 1.055f, 2.4f);
+                }
+            case 2: return XMath.Pow(XMath.Max(e, 0f), 1.8f);
+            case 3: return XMath.Pow(XMath.Max(e, 0f), 2.2f);
+            case 4:
+                {
+                    float v = RgbPin01(e);
+                    return v < 0.081f ? v / 4.5f : XMath.Pow((v + 0.099f) / 1.099f, 1f / 0.45f);
+                }
+            default: return e;
+        }
+    }
+
+    /// <summary>
+    /// Tetrahedral lookup (<c>RgbTableTransform.Lookup</c>): the fractions are sorted to pick one of six
+    /// tetrahedra. <paramref name="soff"/> is the table's first sample in <paramref name="s"/>.
+    /// </summary>
+    private static void RgbLookup(ArrayView<float> s, int soff, int d, float r, float g, float b,
+        out float r0, out float g0, out float b0)
+    {
+        float scale = d - 1;
+        int maxIndex = d - 2;
+        float rScaled = r * scale, gScaled = g * scale, bScaled = b * scale;
+        int ri = XMath.Clamp((int)rScaled, 0, maxIndex);
+        int gi = XMath.Clamp((int)gScaled, 0, maxIndex);
+        int bi = XMath.Clamp((int)bScaled, 0, maxIndex);
+        float rf = rScaled - ri, gf = gScaled - gi, bf = bScaled - bi;
+
+        const int e001 = 1;
+        int e010 = d;
+        int e100 = d * d;
+        int e011 = e010 + e001, e101 = e100 + e001, e110 = e100 + e010, e111 = e110 + e001;
+        int off1, off2;
+        float f1, f2, f3;
+        if (gf >= rf)
+        {
+            if (bf >= gf) { off1 = e001; off2 = e011; f1 = bf; f2 = gf; f3 = rf; }
+            else if (bf >= rf) { off1 = e010; off2 = e011; f1 = gf; f2 = bf; f3 = rf; }
+            else { off1 = e010; off2 = e110; f1 = gf; f2 = rf; f3 = bf; }
+        }
+        else
+        {
+            if (bf >= rf) { off1 = e001; off2 = e101; f1 = bf; f2 = rf; f3 = gf; }
+            else if (bf >= gf) { off1 = e100; off2 = e101; f1 = rf; f2 = bf; f3 = gf; }
+            else { off1 = e100; off2 = e110; f1 = rf; f2 = gf; f3 = bf; }
+        }
+
+        float w0 = 1f - f1, w1 = f1 - f2, w2 = f2 - f3;
+        int baseEntry = ri * e100 + gi * e010 + bi * e001;
+        int i0 = soff + baseEntry * 3;
+        int i1 = soff + (baseEntry + off1) * 3;
+        int i2 = soff + (baseEntry + off2) * 3;
+        int i3 = soff + (baseEntry + e111) * 3;
+        r0 = w0 * s[i0] + w1 * s[i1] + w2 * s[i2] + f3 * s[i3];
+        g0 = w0 * s[i0 + 1] + w1 * s[i1 + 1] + w2 * s[i2 + 1] + f3 * s[i3 + 1];
+        b0 = w0 * s[i0 + 2] + w1 * s[i1 + 2] + w2 * s[i2 + 2] + f3 * s[i3 + 2];
+    }
+
+    /// <summary>
+    /// Gain table map, per pixel (mirrors <c>GainTableMapApplier.Apply</c> on the CPU, native
+    /// <c>RefBaselineProfileGainTableMap</c>): the weight from the pixel's levels picks a table entry,
+    /// and the gain is a trilinear blend of the grid cell around the pixel. SDR: the result is clamped to 0..1.
+    /// </summary>
+    private static void ApplyGainGpu(ArrayView<float> e, RenderParams p, ref float r, ref float g, ref float b, int x, int y)
+    {
+        float min = XMath.Min(r, XMath.Min(g, b));
+        float max = XMath.Max(r, XMath.Max(g, b));
+        float weight = p.GainW0 * r + p.GainW1 * g + p.GainW2 * b + p.GainW3 * min + p.GainW4 * max;
+        weight *= p.ExposureScale;
+        weight = XMath.IsFinite(weight) ? XMath.Clamp(weight, 0f, 1f) : 0f;
+        if (p.GainGamma != 1f) weight = XMath.Pow(weight, p.GainGamma);
+
+        int tableLimit = p.GainTables - 1;
+        float weightScaled = weight * p.GainTables;
+        int w0 = XMath.Clamp((int)weightScaled, 0, tableLimit);
+        int w1 = XMath.Min(w0 + 1, tableLimit);
+        float wf = weightScaled - w0;
+
+        // Normalised position in the uncropped frame, at the pixel centre.
+        float u = (x + 0.5f - p.GainFrameLeft) / p.GainFrameWidth;
+        float v = (y + 0.5f - p.GainFrameTop) / p.GainFrameHeight;
+        float xMap = XMath.Clamp((u - p.GainOriginH) / p.GainSpacingH, 0f, p.GainPointsH - 1f);
+        float yMap = XMath.Clamp((v - p.GainOriginV) / p.GainSpacingV, 0f, p.GainPointsV - 1f);
+        int x0 = (int)xMap;
+        int x1 = XMath.Min(x0 + 1, p.GainPointsH - 1);
+        int y0 = (int)yMap;
+        int y1 = XMath.Min(y0 + 1, p.GainPointsV - 1);
+        float xf = xMap - x0;
+        float yf = yMap - y0;
+
+        // Entry index: (row * PointsH + col) * NumTablePoints + table, as GainTableMap.Entry.
+        int rowStride = p.GainPointsH * p.GainTables;
+        int i00 = y0 * rowStride + x0 * p.GainTables;
+        int i01 = y0 * rowStride + x1 * p.GainTables;
+        int i10 = y1 * rowStride + x0 * p.GainTables;
+        int i11 = y1 * rowStride + x1 * p.GainTables;
+
+        float g00 = e[i00 + w0] + (e[i00 + w1] - e[i00 + w0]) * wf;
+        float g01 = e[i01 + w0] + (e[i01 + w1] - e[i01 + w0]) * wf;
+        float g10 = e[i10 + w0] + (e[i10 + w1] - e[i10 + w0]) * wf;
+        float g11 = e[i11 + w0] + (e[i11 + w1] - e[i11 + w0]) * wf;
+        float gain = (g00 + (g01 - g00) * xf) + ((g10 + (g11 - g10) * xf) - (g00 + (g01 - g00) * xf)) * yf;
+
+        // Recovered highlights keep values above 1 (CPU: GainTableMapApplier with overrange).
+        float top = p.Recover != 0 ? float.MaxValue : 1f;
+        r = XMath.Clamp(r * gain, 0f, top);
+        g = XMath.Clamp(g * gain, 0f, top);
+        b = XMath.Clamp(b * gain, 0f, top);
+    }
+
+    /// <summary>CPU HighlightRecovery.ClipWeight.</summary>
+    private static float ClipWeightGpu(float v)
+    {
+        if (v <= 0.90f) return 0f;
+        if (v >= 0.99f) return 1f;
+        float t = (v - 0.90f) / (0.99f - 0.90f);
+        return t * t * (3f - 2f * t);
+    }
+
+    /// <summary>CPU HighlightRecovery.Reconstruct.</summary>
+    private static void ReconstructGpu(ref float r, ref float g, ref float b, float wr, float wg, float wb)
+    {
+        float tr = ClipWeightGpu(r), tg = ClipWeightGpu(g), tb = ClipWeightGpu(b);
+        if (tr == 0f && tg == 0f && tb == 0f)
+            return;
+        float ur = r / wr, ug = g / wg, ub = b / wb;
+        float qr = 1f - tr, qg = 1f - tg, qb = 1f - tb;
+        float anchor = XMath.Min(tr, XMath.Min(tg, tb));
+        float estimate = (qr * ur + qg * ug + qb * ub + anchor) / (qr + qg + qb + anchor);
+        r = (ur + tr * (XMath.Max(XMath.Min(ur, 1f), estimate) - ur)) * wr;
+        g = (ug + tg * (XMath.Max(XMath.Min(ug, 1f), estimate) - ug)) * wg;
+        b = (ub + tb * (XMath.Max(XMath.Min(ub, 1f), estimate) - ub)) * wb;
+    }
+
+    /// <summary>CPU HighlightRecovery.Shoulder (knee 0.8).</summary>
+    private static void ShoulderGpu(ref float r, ref float g, ref float b)
+    {
+        float m = XMath.Max(r, XMath.Max(g, b));
+        if (!(m > 0.8f))
+            return;
+        float s = 0.8f + 0.2f * XMath.Tanh((m - 0.8f) / 0.2f);
+        float k = s / m;
+        float w = XMath.Clamp((m - 1f) / 2f, 0f, 1f);
+        r = r * k + w * (s - r * k);
+        g = g * k + w * (s - g * k);
+        b = b * k + w * (s - b * k);
+    }
+
+    /// <summary>Native dng_render ramp (dng_function_exposure_ramp::Evaluate), per channel.</summary>
+    private static float RampGpu(float x, RenderParams p)
+    {
+        if (x <= p.RampBlack - p.RampRadius) return 0f;
+        if (x >= p.RampBlack + p.RampRadius)
+        {
+            float y = (x - p.RampBlack) * p.RampSlope;
+            if (p.RampOverrange == 0) y = XMath.Min(y, 1f);
+            return y;
+        }
+        float t = x - (p.RampBlack - p.RampRadius);
+        return p.RampQScale * t * t;
+    }
+
+    /// <summary>Native dng_function_exposure_tone (negative exposure darkening).</summary>
+    private static float ExposureToneGpu(float x, RenderParams p)
+    {
+        if (p.ToneNop != 0) return x;
+        return x <= 0.25f ? x * p.ToneSlope : (p.ToneA * x + p.ToneB) * x + p.ToneC;
+    }
+
+    /// <summary>
+    /// Tone chain: exposure tone, clamp to 0..1, then the tone curve (native dng_1d_concatenate).
+    /// </summary>
+    private static float ChainGpu(float x, ArrayView<float> cin, ArrayView<float> cout, RenderParams p)
+    {
+        float y = ExposureToneGpu(x, p);
+        if (!(y >= 0f)) y = 0f;
+        if (y > 1f) y = 1f;
+        return EvaluateCurve(y, cin, cout);
+    }
+
+    private static float MapTone(float x, float mx, float mn, float tmx, float tmn) =>
+        x == mx ? tmx : x == mn ? tmn : tmn + (tmx - tmn) * (x - mn) / (mx - mn);
 
     /// <summary>Piecewise-linear lookup; mirrors <c>HdrToneMapper.EvaluateCurve</c>.</summary>
     private static float EvaluateCurve(float x, ArrayView<float> cin, ArrayView<float> cout)
@@ -254,8 +801,8 @@ public static class GpuKernels
         return cout[lo] + t * (cout[hi] - cout[lo]);
     }
 
-    /// <summary>Mirrors <c>HueSatMap.Apply</c> (2.5-D and full 3-D paths).</summary>
-    private static void ApplyHueSatMap(ArrayView<float> tbl, RenderParams p, ref float r, ref float g, ref float b)
+    /// <summary>Mirrors <c>HueSatMap.Apply</c> (2.5-D and full 3-D paths; linear encoding, SDR). Used for the HueSatMap and the look table.</summary>
+    private static void ApplyHueSatMap(ArrayView<float> tbl, int hueDiv, int satDiv, int valDiv, ref float r, ref float g, ref float b)
     {
         float rr = XMath.Max(r, 0f), gg = XMath.Max(g, 0f), bb = XMath.Max(b, 0f);
 
@@ -276,7 +823,6 @@ public static class GpuKernels
             s = 0f;
         }
 
-        int hueDiv = p.HueDivisions, satDiv = p.SatDivisions, valDiv = p.ValDivisions;
         float hScale = hueDiv < 2 ? 0f : hueDiv * (1f / 6f);
         float sScale = satDiv - 1;
         int maxHueIndex0 = hueDiv - 1;
@@ -320,7 +866,8 @@ public static class GpuKernels
             int maxValIndex0 = valDiv - 2;
             float vScaled = v * vScale;
             int vIndex0 = XMath.Clamp((int)vScaled, 0, XMath.Max(0, maxValIndex0));
-            float vFract1 = vScaled - vIndex0;
+            // No extrapolation past the last division (recovered values above 1; CPU HueSatMap.Apply).
+            float vFract1 = XMath.Clamp(vScaled - vIndex0, 0f, 1f);
             float vFract0 = 1f - vFract1;
             int vIndex1 = XMath.Min(vIndex0 + 1, valDiv - 1);
 

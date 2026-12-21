@@ -145,7 +145,7 @@ public static class CorpusBenchmark
             ? x => HdrToneMapper.EvaluateCurve(x, tc) : null;
         HueSatMap? hueSat = null;
         if (r.CameraProfile is { Illuminants.Count: > 0 } profile)
-            hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.EstimateAsShotKelvin(r.Shared));
+            hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.ResolveHueSatKelvin(profile, r.Shared), Stage3Renderer.ResolveWhiteXy(profile, r.Shared));
 
         var rgb = Stage3Renderer.Render(stage3, camToXyz, r.Shared.BaselineExposure,
             toneCurve: toneCurve, host: host, hueSatMap: hueSat);
@@ -178,7 +178,7 @@ public static class CorpusBenchmark
         var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(r.CameraProfile, r.Shared);
         HueSatMap? hueSat = null;
         if (r.CameraProfile is { Illuminants.Count: > 0 } profile)
-            hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.EstimateAsShotKelvin(r.Shared));
+            hueSat = CameraColorMatrix.ResolveHueSatMap(profile, Stage3Renderer.ResolveHueSatKelvin(profile, r.Shared), Stage3Renderer.ResolveWhiteXy(profile, r.Shared));
         var p = new GpuRenderParams(camToXyz, r.Shared.BaselineExposure, HueSatMap: hueSat, ToneCurve: r.CameraProfile?.ToneCurve);
 
         var rgb8 = gpu.RenderToRgb8((SimpleImage)r.Stage1, r.Linearization, r.Photometric, r.Mosaic, p, crop);

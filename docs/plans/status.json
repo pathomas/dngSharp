@@ -1,0 +1,365 @@
+{
+  "title": "Color-profile plan",
+  "branch": "feature/color-profile-fidelity",
+  "head": "ad04eb5",
+  "head_subject": "Exposure auto-fit to a reference (compare tool T2, first step)",
+  "commits_on_branch": 107,
+  "updated": "2026-12-19T00:28:39-08:00",
+  "tests": {
+    "sdk": {
+      "passed": 914,
+      "failed": 0,
+      "skipped": 0
+    },
+    "gpu": {
+      "passed": 41,
+      "failed": 0,
+      "skipped": 0
+    }
+  },
+  "current": "Sample 03 green channel in stage 3 (sparse, localised); then samples 12-13, G8-G11, compare tool",
+  "tasks": [
+    {
+      "id": "F1",
+      "part": "Fidelity",
+      "title": "Delta E metric (CIE Lab, CIEDE2000)",
+      "status": "done",
+      "commits": [
+        "8741479",
+        "dfefeed"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F2",
+      "part": "Fidelity",
+      "title": "Render chain into DngRenderer",
+      "status": "done",
+      "commits": [
+        "d7c7d79",
+        "ba4bf3c"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F3",
+      "part": "Fidelity",
+      "title": "ACR3 default curve and exposure ramp",
+      "status": "done",
+      "commits": [
+        "cb6408a",
+        "e6bb3c7"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F4",
+      "part": "Fidelity",
+      "title": "Exposure offset, DefaultBlackRender",
+      "status": "done",
+      "commits": [
+        "c7c55a2"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F5",
+      "part": "Fidelity",
+      "title": "HueSatMap value encoding",
+      "status": "done",
+      "commits": [
+        "2741e41",
+        "62ab5d5"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F6",
+      "part": "Fidelity",
+      "title": "Look table",
+      "status": "done",
+      "commits": [
+        "18eb411",
+        "62ab5d5"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F7",
+      "part": "Fidelity",
+      "title": "HDR overrange brackets",
+      "status": "done",
+      "commits": [
+        "35eed89"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F8",
+      "part": "Fidelity",
+      "title": ".dcp reader",
+      "status": "done",
+      "commits": [
+        "d5f4c21"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F9",
+      "part": "Fidelity",
+      "title": "Profile and .dcp writer",
+      "status": "done",
+      "commits": [
+        "3a29790"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F10",
+      "part": "Fidelity",
+      "title": "DngCopier, embed profile, -profile",
+      "status": "done",
+      "commits": [
+        "e6e8d48",
+        "0ad55e1"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F11",
+      "part": "Fidelity",
+      "title": "16-bit TIFF and PNG output",
+      "status": "done",
+      "commits": [
+        "139e921"
+      ],
+      "review": "reviewed, fixed"
+    },
+    {
+      "id": "F12",
+      "part": "Fidelity",
+      "title": "Render backend interface; GPU backend",
+      "status": "done",
+      "commits": [
+        "6ddef5f"
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
+    },
+    {
+      "id": "F13",
+      "part": "Fidelity",
+      "title": "Native render diff (CIEDE2000)",
+      "status": "done",
+      "commits": [
+        "92fb424"
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)",
+      "note": "samples 05-08 now match (G3); 12-13 at 1.49 (look table and HSM)"
+    },
+    {
+      "id": "G1",
+      "part": "Gain map and RGB tables",
+      "title": "Gain table map model and parser",
+      "status": "done",
+      "commits": [
+        "dc3fd52"
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
+    },
+    {
+      "id": "G2",
+      "part": "Gain map and RGB tables",
+      "title": "Read the gain map from IFD 0",
+      "status": "done",
+      "commits": [
+        "dc3fd52"
+      ],
+      "review": "",
+      "note": "legacy tag in raw IFD for sample 08"
+    },
+    {
+      "id": "G3",
+      "part": "Gain map and RGB tables",
+      "title": "Apply the gain map in the render",
+      "status": "done",
+      "commits": [
+        "62239ea"
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
+    },
+    {
+      "id": "G4",
+      "part": "Gain map and RGB tables",
+      "title": "Match native on samples 05-08",
+      "status": "done",
+      "commits": [
+        "62239ea"
+      ],
+      "note": "samples 05-08 mean dE 0.013; 09-11, 14 match"
+    },
+    {
+      "id": "G5",
+      "part": "Gain map and RGB tables",
+      "title": "RGB tables: parse",
+      "status": "done",
+      "commits": [
+        "421d133"
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
+    },
+    {
+      "id": "G6",
+      "part": "Gain map and RGB tables",
+      "title": "RGB tables: 3D transform",
+      "status": "done",
+      "commits": [
+        "2a884f8"
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
+    },
+    {
+      "id": "G7",
+      "part": "Gain map and RGB tables",
+      "title": "RGB tables: background table",
+      "status": "done",
+      "commits": [
+        "d1c4a1a"
+      ],
+      "review": "reviewed (a84bc5a); findings fixed in c66e0d4 except G5 byte-order (decision)"
+    },
+    {
+      "id": "G8",
+      "part": "Gain map and RGB tables",
+      "title": "Semantic masks",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "G9",
+      "part": "Gain map and RGB tables",
+      "title": "Masked compositing",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "G10",
+      "part": "Gain map and RGB tables",
+      "title": "Match native on synthetic RGB-table fixtures",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "G11",
+      "part": "Gain map and RGB tables",
+      "title": "Write both tags",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "T1",
+      "part": "Compare tool",
+      "title": "Viewer, C# only",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "T2",
+      "part": "Compare tool",
+      "title": "Reference image and fit",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "T3",
+      "part": "Compare tool",
+      "title": "Native renderer in the tool",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "T4",
+      "part": "Compare tool",
+      "title": "Profile in and out",
+      "status": "not started",
+      "commits": []
+    },
+    {
+      "id": "W1",
+      "part": "White point",
+      "title": "Native oracle fixtures (failing)",
+      "status": "done",
+      "commits": [
+        "bdfe788"
+      ],
+      "review": "reviewed: no defects; confirmed the native renders used the same identity tone curve",
+      "note": "2 tests fail as expected: column 8 renders 100, native 98 (no tag) and 93 (neutral)"
+    },
+    {
+      "id": "W2",
+      "part": "White point",
+      "title": "Port NeutralToXY and FindXYZtoCamera",
+      "status": "done",
+      "commits": [
+        "739d6d4"
+      ],
+      "review": "reviewed (739d6d4): 6 findings, all fixed in 42ee90a",
+      "note": "FindXYZtoCamera single/dual/triple, NeutralToXY, NormalizeForwardMatrix. Not wired into rendering yet."
+    },
+    {
+      "id": "W3",
+      "part": "White point",
+      "title": "Camera white and forward-matrix normalisation",
+      "status": "done",
+      "commits": [
+        "4b3f5bb"
+      ],
+      "review": "self-checked; golden green; reviewer pending",
+      "note": "Forward-matrix path is native's FM × inv(diag(refCameraWhite)) × inv(AB·CC). Plan corrected: the neutral fixture has no ForwardMatrix, so it is gated on W5."
+    },
+    {
+      "id": "W4",
+      "part": "White point",
+      "title": "Default D55 and the no-neutral path",
+      "status": "done",
+      "commits": [
+        "ef2c8fa"
+      ],
+      "review": "reviewed via 42ee90a review; fixed in ef2c8fa",
+      "note": "No white tag -> D55 (native). WhiteBalanceFixtureTests pass against native."
+    },
+    {
+      "id": "W5",
+      "part": "White point",
+      "title": "ColorMatrix-only profiles",
+      "status": "done",
+      "commits": [
+        "42ee90a"
+      ],
+      "review": "reviewed (42ee90a): 3 important, fixed in ef2c8fa; 1 nit (exception type) fixed",
+      "note": "ColorMatrix-only camera-to-PCS with MapWhiteMatrix. Commit also contains the W2 review fixes (illuminant table, signatures, PCS white). Pins re-recorded; see commit message."
+    },
+    {
+      "id": "W6",
+      "part": "White point",
+      "title": "Full verification and cleanup",
+      "status": "done",
+      "commits": [
+        "(this commit)"
+      ],
+      "review": "",
+      "note": "Native bright-base check: 4.08 -> 0.135 mean codes. Golden samples unchanged. Results in the plan."
+    }
+  ],
+  "open": [
+    "Sample 03 (Bayer): stage-3 green differs sparsely (0.05% of samples > 0.01); cause not isolated; candidate OpcodeList3 warp",
+    "Samples 12-13 at mean dE 1.49 (look table and HueSatMap) not diagnosed",
+    "Remaining work is in docs/plans/remaining-work.md (replaces the earlier open list)",
+    "Decision: golden tests report Passed for a missing golden unless DNG_GOLDEN_REQUIRED=1 is set in CI",
+    "G8-G11 (semantic masks, masked compositing, native RGB-table check, write-back) not started",
+    "T1-T4 (profile compare tool) not started",
+    "GPU kernel does not apply the gain map or RGB tables (backend declines them)",
+    "Samples 12-13 at mean dE 1.49 (look table and HueSatMap) not diagnosed",
+    "Flaky: GradientDngTests uses fixed file names",
+    "TODO.md not yet updated for completed items"
+  ]
+}
