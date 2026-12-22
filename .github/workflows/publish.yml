@@ -146,9 +146,11 @@ jobs:
           path: ${{ steps.package.outputs.archive }}
           if-no-files-found: error
 
-  # ── pack DngSharp.Dng.Sdk* libraries as a single NuGet package ──────────────────────
-  # One package for every platform, so unlike the per-RID jobs it must carry
-  # the native libjxl asset for ALL RIDs under runtimes/<rid>/native/.
+  # ── pack DngSharp.Dng.Sdk* libraries as NuGet packages ──────────────────────────────
+  # DngSharp.Dng.Sdk bundles the five core libraries in one package for every
+  # platform, so unlike the per-RID jobs it must carry the native libjxl asset
+  # for ALL RIDs under runtimes/<rid>/native/. DngSharp.Dng.Sdk.Gpu is a
+  # second, opt-in package that depends on it.
   pack-sdk-nuget:
     needs: build-libjxl
     runs-on: ubuntu-latest
@@ -214,18 +216,35 @@ jobs:
             -p:Version=${{ steps.version.outputs.semver }} \
             -p:PackageVersion=${{ steps.version.outputs.semver }}
 
+      # Separate opt-in package (ILGPU; not NativeAOT/trim compatible, so it
+      # stays out of the core package). GpuAgainstSdkPackage compiles it
+      # against the DngSharp.Dng.Sdk package just packed above, from
+      # dist/nuget, so its nuspec depends on DngSharp.Dng.Sdk at exactly this
+      # version (see the comment in DngSharp.Dng.Sdk.Gpu.csproj).
+      - name: Pack DngSharp.Dng.Sdk.Gpu NuGet package
+        shell: bash
+        run: |
+          set -euo pipefail
+          dotnet pack "src/DngSharp.Dng.Sdk.Gpu/DngSharp.Dng.Sdk.Gpu.csproj" -c Release -o dist/nuget \
+            -p:Version=${{ steps.version.outputs.semver }} \
+            -p:PackageVersion=${{ steps.version.outputs.semver }} \
+            -p:GpuAgainstSdkPackage=true \
+            -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/dist/nuget"
+          ls -l dist/nuget
+
       - name: Verify native assets in package
         shell: bash
         run: |
           set -euo pipefail
-          for pkg in dist/nuget/*.nupkg; do
-            bash tools/verify-nuget-native.sh "$pkg"
-          done
+          bash tools/verify-nuget-native.sh \
+            "dist/nuget/DngSharp.Dng.Sdk.${{ steps.version.outputs.semver }}.nupkg"
 
-      # Restore the package the way a consumer would (outside the repo, so
-      # Directory.Build.props / Directory.Packages.props don't apply) and
-      # check libjxl actually resolves and loads from runtimes/linux-x64.
-      - name: Smoke-test package (linux-x64)
+      # Restore the packages the way a consumer would (outside the repo, so
+      # Directory.Build.props / Directory.Packages.props don't apply): check
+      # libjxl actually resolves and loads from runtimes/linux-x64, and that
+      # the GPU package (which pulls in the core one) brings up its pipeline
+      # on ILGPU's CPU accelerator (no GPU on the runner).
+      - name: Smoke-test packages (linux-x64)
         shell: bash
         run: |
           set -euo pipefail
@@ -239,11 +258,15 @@ jobs:
           # `dotnet run` restores again with only the configured sources.
           dotnet new nugetconfig
           dotnet nuget add source "$feed" --name local-build
-          dotnet add package DngSharp.Dng.Sdk \
+          dotnet add package DngSharp.Dng.Sdk.Gpu \
             --version "${{ steps.version.outputs.semver }}"
           cat > Program.cs <<'EOF'
+          using DngSharp.Dng.Sdk.Gpu;
           var ok = DngSharp.Dng.Sdk.Jxl.JxlDecoder.IsAvailable;
           Console.WriteLine($"JxlDecoder.IsAvailable = {ok}");
+          using var device = GpuDevice.Create(GpuBackend.Cpu);
+          using var pipeline = new GpuRenderPipeline(device);
+          Console.WriteLine($"GpuRenderPipeline on {device.Backend} / {device.Name}");
           return ok ? 0 : 1;
           EOF
           dotnet run -c Release
