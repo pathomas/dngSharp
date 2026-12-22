@@ -94,7 +94,10 @@ The tag triggers `.github/workflows/publish.yml`, which builds libjxl and
 produces a GitHub Release (auto-generated notes; tags with `-` are marked
 prerelease) with 8 assets: `dng-validate` AOT archives and `dng-sdk` DLL
 archives for win-x64, linux-x64 and osx-arm64, plus the `DngSharp.Dng.Sdk`
-`.nupkg`/`.snupkg`. The `.nupkg` is also pushed to GitHub Packages.
+`.nupkg`/`.snupkg`. The package is also pushed to GitHub Packages and to
+[nuget.org](https://www.nuget.org/packages/DngSharp.Dng.Sdk) (nuget.org via
+trusted publishing; it needs the `NUGET_USER` repository secret, the
+nuget.org profile name).
 
 ## Vendored native SDK (not in git)
 
