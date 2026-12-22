@@ -86,16 +86,17 @@ git push origin <tag>
 `gh release view <tag> --json url,isPrerelease,isDraft,body,assets`
 
 Check and report:
-- 8 assets: `dng-validate-<tag>-{win-x64.zip,linux-x64.tar.gz,osx-arm64.tar.gz}`,
+- 10 assets: `dng-validate-<tag>-{win-x64.zip,linux-x64.tar.gz,osx-arm64.tar.gz}`,
   `dng-sdk-<tag>-{win-x64.zip,linux-x64.tar.gz,osx-arm64.tar.gz}`,
-  `DngSharp.Dng.Sdk.<X.Y.Z>.nupkg`, `DngSharp.Dng.Sdk.<X.Y.Z>.snupkg`.
+  `DngSharp.Dng.Sdk.<X.Y.Z>.{nupkg,snupkg}`,
+  `DngSharp.Dng.Sdk.Gpu.<X.Y.Z>.{nupkg,snupkg}`.
 - `isDraft` is false; `isPrerelease` matches whether the tag contains `-`.
 - `body` is non-empty.
 
 Also check the `publish-nuget-org` job succeeded
-(`gh run view <id> --json jobs`) and the version is on nuget.org:
-`https://api.nuget.org/v3-flatcontainer/dngsharp.dng.sdk/index.json` lists
-`<X.Y.Z>` (indexing can lag a few minutes after the push; a missing version
+(`gh run view <id> --json jobs`) and the version is on nuget.org for both
+packages: `https://api.nuget.org/v3-flatcontainer/dngsharp.dng.sdk/index.json`
+and `.../dngsharp.dng.sdk.gpu/index.json` list `<X.Y.Z>` (indexing can lag a few minutes after the push; a missing version
 right after the job succeeded is not a failure).
 
 Finish with the release URL and the NuGet package version.

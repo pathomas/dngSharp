@@ -43,6 +43,7 @@ src/DngSharp.Dng.Sdk.Jpeg/            JPEG codec adapter
 src/DngSharp.Dng.Sdk.Jxl/             JPEG XL codec adapter (P/Invoke to libjxl)
 src/DngSharp.Dng.Sdk.Xmp/             XMP metadata adapter
 src/DngSharp.Dng.Sdk.Preview/         JPEG/WebP preview rendering (SkiaSharp-backed)
+src/DngSharp.Dng.Sdk.Gpu/             ILGPU (CUDA / OpenCL / CPU) render back-end
 src/DngSharp.Dng.Validate/            CLI mirroring dng_validate.cpp
 tests/DngSharp.Dng.Sdk.Tests/         xUnit test suite
 tests/golden/                golden-file capture + fixtures for diffing against
@@ -50,6 +51,18 @@ tests/golden/                golden-file capture + fixtures for diffing against
 tools/                       tag-code extraction, libjxl build script, etc.
 docs/                        architecture notes, DNG read workflow, perf notes
 dng_sdk_1_7_1/                vendored Adobe DNG SDK 1.7.1 (not tracked in git)
+```
+
+## NuGet packages
+
+| Package | Contents |
+|---|---|
+| [`DngSharp.Dng.Sdk`](https://www.nuget.org/packages/DngSharp.Dng.Sdk) | Core SDK, JPEG / JPEG XL / XMP adapters and preview rendering, with native libjxl for win-x64, linux-x64 and osx-arm64. NativeAOT and trim compatible. |
+| [`DngSharp.Dng.Sdk.Gpu`](https://www.nuget.org/packages/DngSharp.Dng.Sdk.Gpu) | Opt-in ILGPU render back-end (CUDA, OpenCL, or ILGPU's CPU accelerator). Depends on `DngSharp.Dng.Sdk` and ILGPU. **Not** NativeAOT or trim compatible: ILGPU compiles kernels at runtime. |
+
+```powershell
+dotnet add package DngSharp.Dng.Sdk
+dotnet add package DngSharp.Dng.Sdk.Gpu   # optional, pulls in DngSharp.Dng.Sdk
 ```
 
 ## Build, test, run
@@ -92,12 +105,12 @@ git push origin v0.1.7
 
 The tag triggers `.github/workflows/publish.yml`, which builds libjxl and
 produces a GitHub Release (auto-generated notes; tags with `-` are marked
-prerelease) with 8 assets: `dng-validate` AOT archives and `dng-sdk` DLL
-archives for win-x64, linux-x64 and osx-arm64, plus the `DngSharp.Dng.Sdk`
-`.nupkg`/`.snupkg`. The package is also pushed to GitHub Packages and to
-[nuget.org](https://www.nuget.org/packages/DngSharp.Dng.Sdk) (nuget.org via
-trusted publishing; it needs the `NUGET_USER` repository secret, the
-nuget.org profile name).
+prerelease) with 10 assets: `dng-validate` AOT archives and `dng-sdk` DLL
+archives for win-x64, linux-x64 and osx-arm64, plus the `.nupkg`/`.snupkg`
+of `DngSharp.Dng.Sdk` and `DngSharp.Dng.Sdk.Gpu`. Both packages are also
+pushed to GitHub Packages and to nuget.org (nuget.org via trusted
+publishing; it needs the `NUGET_USER` repository secret, the nuget.org
+profile name).
 
 ## Vendored native SDK (not in git)
 

@@ -1,8 +1,30 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <ItemGroup>
+  <!--
+    Day-to-day builds and tests compile against the core project. Packing
+    (see .github/workflows/publish.yml) sets -p:GpuAgainstSdkPackage=true,
+    which swaps that for a PackageReference to the DngSharp.Dng.Sdk package
+    of the same version, freshly packed into a local feed. Two reasons:
+      - the nupkg then carries the right dependency edge. A packed
+        ProjectReference would point at the core project's own PackageId,
+        DngSharp.Dng.Sdk.Core.Internal, which is never published (the core
+        DLLs ship inside the DngSharp.Dng.Sdk bundle instead);
+      - the GPU assembly is compiled against exactly what consumers get.
+  -->
+  <ItemGroup Condition="'$(GpuAgainstSdkPackage)' != 'true'">
     <ProjectReference Include="..\DngSharp.Dng.Sdk\DngSharp.Dng.Sdk.csproj" />
   </ItemGroup>
+
+  <ItemGroup Condition="'$(GpuAgainstSdkPackage)' == 'true'">
+    <PackageReference Include="DngSharp.Dng.Sdk" VersionOverride="[$(Version)]" />
+  </ItemGroup>
+
+  <!-- Transitive pinning (Directory.Packages.props) would otherwise copy the
+       core package's own dependencies (SkiaSharp*) into this nuspec as
+       direct dependencies; the core package should own those versions. -->
+  <PropertyGroup Condition="'$(GpuAgainstSdkPackage)' == 'true'">
+    <CentralPackageTransitivePinningEnabled>false</CentralPackageTransitivePinningEnabled>
+  </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="ILGPU" />
@@ -14,18 +36,27 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
 
-    <!-- Opt-in GPU back-end. Not bundled into the DngSharp.Dng.Sdk nupkg and
-         not referenced by the AOT-published Validate CLI: ILGPU compiles
-         kernel IL to PTX / OpenCL C / x86 at runtime via reflection, which is
-         incompatible with NativeAOT and trimming. -->
-    <IsPackable>false</IsPackable>
+    <!-- Opt-in GPU back-end, shipped as its own package so the core
+         DngSharp.Dng.Sdk package stays NativeAOT/trim-clean and does not
+         pull in ILGPU. Not referenced by the AOT-published Validate CLI:
+         ILGPU compiles kernel IL to PTX / OpenCL C / x86 at runtime via
+         reflection, which is incompatible with NativeAOT and trimming. -->
+    <IsPackable>true</IsPackable>
+    <PackageId>DngSharp.Dng.Sdk.Gpu</PackageId>
+    <PackageTags>$(PackageTags);gpu;ilgpu;cuda;opencl</PackageTags>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <IsAotCompatible>false</IsAotCompatible>
     <IsTrimmable>false</IsTrimmable>
-    <Description>ILGPU (CUDA / OpenCL / CPU) back-end for the DngSharp.Dng.Sdk render pipeline: device-resident linearize → demosaic → colour transform → SDR RGB8.</Description>
+    <Description>ILGPU (CUDA / OpenCL / CPU) back-end for the DngSharp.Dng.Sdk render pipeline: device-resident linearize → demosaic → colour transform → SDR RGB8. Not compatible with NativeAOT or trimming.</Description>
 
     <!-- CA1515: ILGPU kernel entry points must be public static methods on a
          public type so the runtime can reflect over them. -->
     <NoWarn>$(NoWarn);CA1515</NoWarn>
   </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)..\..\README.md" Pack="true" PackagePath="\" />
+    <None Include="$(MSBuildThisFileDirectory)..\..\LICENSE" Pack="true" PackagePath="\" />
+  </ItemGroup>
 
 </Project>
