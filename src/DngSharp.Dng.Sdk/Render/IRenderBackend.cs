@@ -16,6 +16,9 @@ public interface IRenderBackend
 
     /// <summary>8-bit sRGB RGB (<c>w × h × 3</c>). Throws <see cref="NotSupportedException"/> when <see cref="CanRender"/> is false.</summary>
     byte[] RenderRgb8(PreparedNegative n, RenderSettings s);
+
+    /// <summary>16-bit sRGB RGB (<c>w × h × 3</c>). Throws <see cref="NotSupportedException"/> when <see cref="CanRender"/> is false.</summary>
+    ushort[] RenderRgb16(PreparedNegative n, RenderSettings s);
 }
 
 /// <summary>The reference CPU backend: <see cref="DngRenderer"/> with every feature.</summary>
@@ -31,5 +34,12 @@ public sealed class CpuRenderBackend(DngHost? host = null) : IRenderBackend
         if (!CanRender(n, s))
             throw new NotSupportedException("The CPU backend renders SDR output only through RenderRgb8.");
         return DngRenderer.RenderRgb8(n, s, host);
+    }
+
+    public ushort[] RenderRgb16(PreparedNegative n, RenderSettings s)
+    {
+        if (!CanRender(n, s))
+            throw new NotSupportedException("The CPU backend renders SDR output only through RenderRgb16.");
+        return DngRenderer.RenderRgb16(n, s, host);
     }
 }

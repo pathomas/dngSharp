@@ -1,4 +1,7 @@
+using System.Runtime.InteropServices;
 using DngSharp.Dng.Sdk.Imaging;
+using DngSharp.Dng.Sdk.Pipeline;
+using DngSharp.Dng.Sdk.Tasks;
 
 namespace DngSharp.Dng.Sdk.Render;
 
@@ -9,7 +12,13 @@ namespace DngSharp.Dng.Sdk.Render;
 public static class Quantize16
 {
     /// <summary>Gamma-encode and quantise to interleaved 16-bit RGB (<c>w × h × 3</c>).</summary>
-    public static ushort[] Gamma(SimpleImage linear, bool linearOutput = false)
+    public static ushort[] Gamma(SimpleImage linear, bool linearOutput = false) => Gamma(linear, linearOutput, null);
+
+    /// <summary>
+    /// Gamma-encode and quantise to interleaved 16-bit RGB (<c>w × h × 3</c>), rows in parallel.
+    /// <paramref name="host"/> gives the thread count and cancellation; the output does not depend on it.
+    /// </summary>
+    public static ushort[] Gamma(SimpleImage linear, bool linearOutput, DngHost? host)
     {
         ArgumentNullException.ThrowIfNull(linear);
         if (linear.Planes != 3)
@@ -18,24 +27,24 @@ public static class Quantize16
         var bounds = linear.Bounds;
         int w = (int)bounds.W, h = (int)bounds.H;
         var tile = linear.GetTile(bounds);
-        var floats = tile.AsTypedSpan<float>();
         var rgb = new ushort[w * h * 3];
 
-        for (int r = 0; r < h; r++)
+        ParallelWork.For(0, h, host?.Sniffer, host?.MaxThreads, r =>
         {
-            int row = bounds.T + r;
-            for (int c = 0; c < w; c++)
+            var floats = MemoryMarshal.Cast<byte, float>(tile.AsByteSpan());
+            int colStep = (int)tile.ColStep;
+            for (uint p = 0; p < 3; p++)
             {
-                int col = bounds.L + c;
-                for (int p = 0; p < 3; p++)
+                int off = (int)(tile.OffsetBytes(bounds.T + r, bounds.L, p) / 4);
+                int d = r * w * 3 + (int)p;
+                for (int c = 0; c < w; c++, d += 3)
                 {
-                    float v = floats[(int)(tile.OffsetBytes(row, col, (uint)p) / 4)];
-                    double c01 = System.Math.Clamp((double)v, 0.0, 1.0);
+                    double c01 = System.Math.Clamp((double)floats[off + c * colStep], 0.0, 1.0);
                     double g = linearOutput ? c01 : Stage3Renderer.SrgbGamma(c01);
-                    rgb[(r * w + c) * 3 + p] = (ushort)(g * 65535.0 + 0.5);
+                    rgb[d] = (ushort)(g * 65535.0 + 0.5);
                 }
             }
-        }
+        });
         return rgb;
     }
 }

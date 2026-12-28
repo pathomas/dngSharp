@@ -1,3 +1,4 @@
+using DngSharp.Dng.Sdk.Imaging;
 using DngSharp.Dng.Sdk.Imaging.Profile;
 using DngSharp.Dng.Sdk.Render;
 
@@ -30,7 +31,13 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
         return true;
     }
 
-    public byte[] RenderRgb8(PreparedNegative n, RenderSettings s)
+    public byte[] RenderRgb8(PreparedNegative n, RenderSettings s) =>
+        DngRenderer.Quantize8(RenderLinear(n, s), n.Mask);
+
+    public ushort[] RenderRgb16(PreparedNegative n, RenderSettings s) =>
+        DngRenderer.Quantize16(RenderLinear(n, s), n.Mask);
+
+    private SimpleImage RenderLinear(PreparedNegative n, RenderSettings s)
     {
         if (!CanRender(n, s))
             throw new NotSupportedException("The GPU backend does not implement this render (HDR, or an sRGB-encoded HueSatMap or look table). Use the CPU backend.");
@@ -56,7 +63,6 @@ public sealed class GpuRenderBackend(GpuRenderPipeline pipeline) : IRenderBacken
             CreativeLookTable: inp.CreativeLookTable,
             RecoverHighlights: inp.RecoverHighlights);
 
-        var linear = pipeline.Render(n.Stage3, render);
-        return DngRenderer.Quantize8(linear, n.Mask);
+        return pipeline.Render(n.Stage3, render);
     }
 }

@@ -56,6 +56,30 @@ public class SixteenBitOutputTests
     }
 
     [Fact]
+    public void Quantize16_is_identical_with_one_thread_and_with_several()
+    {
+        const int w = 257, h = 131;
+        var img = new SimpleImage(new DngRect(0, 0, h, w), 3, PixelType.Float32);
+        var tile = img.GetTile(img.Bounds);
+        var floats = tile.AsTypedSpan<float>();
+        for (int r = 0; r < h; r++)
+            for (int c = 0; c < w; c++)
+                for (uint p = 0; p < 3; p++)
+                    floats[(int)(tile.OffsetBytes(r, c, p) / 4)] = (float)((r * 31 + c * 17 + (int)p * 101) % 1021) / 1000f - 0.01f;
+        float sample = floats[(int)(tile.OffsetBytes(2, 3, 1) / 4)];
+        img.WriteTile(tile);
+
+        var one = Quantize16.Gamma(img, false, new DngHost { MaxThreads = 1 });
+        var several = Quantize16.Gamma(img, false, new DngHost { MaxThreads = 4 });
+
+        Assert.Equal(one, several);
+        Assert.Equal(one, Quantize16.Gamma(img));
+        // Planes land in interleaved order: (row 2, col 3, plane 1).
+        double v = System.Math.Clamp((double)sample, 0.0, 1.0);
+        Assert.Equal((ushort)(Stage3Renderer.SrgbGamma(v) * 65535.0 + 0.5), one[(2 * w + 3) * 3 + 1]);
+    }
+
+    [Fact]
     public void RenderRgb16_agrees_with_RenderRgb8_to_one_code_value()
     {
         var dng = SyntheticDngBuilder.BuildGradientLeftToRightDng(64, 64);

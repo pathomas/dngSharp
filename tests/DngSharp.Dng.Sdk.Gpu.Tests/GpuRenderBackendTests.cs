@@ -456,5 +456,81 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
 
         Assert.True(new CpuRenderBackend().CanRender(Negative(hdr), s));
         Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb8(Negative(hdr), s));
+        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb16(Negative(hdr), s));
+    }
+
+    /// <summary>A Float32 transparency mask on the Stage 3 grid: opaque on the left, fading to clear on the right.</summary>
+    private static SimpleImage TransparencyMask()
+    {
+        var img = new SimpleImage(new DngRect(0, 0, H, W), 1, PixelType.Float32);
+        var tile = img.GetTile(img.Bounds);
+        var floats = tile.AsTypedSpan<float>();
+        for (int r = 0; r < H; r++)
+            for (int c = 0; c < W; c++)
+                floats[(int)(tile.OffsetBytes(r, c, 0) / 4)] = c < W / 2 ? 1f : 1f - (float)(c - W / 2) / (W / 2);
+        img.WriteTile(tile);
+        return img;
+    }
+
+    private static int MaxDifference16(ushort[] a, ushort[] b)
+    {
+        Assert.Equal(a.Length, b.Length);
+        int max = 0;
+        for (int i = 0; i < a.Length; i++)
+            max = System.Math.Max(max, System.Math.Abs(a[i] - b[i]));
+        return max;
+    }
+
+    // The 8-bit tolerance of two codes, on the 16-bit scale.
+    private const int Tolerance16 = 2 * 257;
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void Gpu_16_bit_matches_cpu_16_bit(bool withCurve, bool withMask)
+    {
+        var n = new PreparedNegative
+        {
+            Stage3 = Stage3(),
+            Shared = new DngShared(),
+            Profile = Profile(withCurve),
+            Mask = withMask ? TransparencyMask() : null,
+        };
+        var s = new RenderSettings();
+
+        var cpu = new CpuRenderBackend().RenderRgb16(n, s);
+        var dev = new GpuRenderBackend(gpu.Pipeline).RenderRgb16(n, s);
+
+        int max = MaxDifference16(cpu, dev);
+        Assert.True(max <= Tolerance16, $"max code difference {max}");
+
+        if (withMask)
+        {
+            // Guard: the mask must change the render, or the masked case proves nothing.
+            var unmasked = new GpuRenderBackend(gpu.Pipeline).RenderRgb16(Negative(Profile(withCurve)), s);
+            Assert.True(MaxDifference16(dev, unmasked) > 10 * Tolerance16);
+        }
+    }
+
+    [Fact]
+    public void Gpu_16_bit_ramp_has_more_than_256_levels()
+    {
+        const int rampW = 4096;
+        var img = new SimpleImage(new DngRect(0, 0, 1, rampW), 3, PixelType.Float32);
+        var tile = img.GetTile(img.Bounds);
+        var floats = tile.AsTypedSpan<float>();
+        for (int c = 0; c < rampW; c++)
+            for (uint p = 0; p < 3; p++)
+                floats[(int)(tile.OffsetBytes(0, c, p) / 4)] = (float)c / (rampW - 1);
+        img.WriteTile(tile);
+        var n = new PreparedNegative { Stage3 = img, Shared = new DngShared(), Profile = Profile(withCurve: false) };
+
+        var rgb = new GpuRenderBackend(gpu.Pipeline).RenderRgb16(n, new RenderSettings());
+
+        var levels = new HashSet<ushort>();
+        for (int i = 1; i < rgb.Length; i += 3) levels.Add(rgb[i]);
+        Assert.True(levels.Count > 256, $"only {levels.Count} distinct green values");
     }
 }
