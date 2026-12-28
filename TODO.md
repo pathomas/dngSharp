@@ -181,7 +181,7 @@ already built in `tests/DngSharp.Dng.Sdk.Tests/TestImages/`. Grouped by what the
 | `dcp-profile-writer` | `CameraProfileWriter` and `DcpProfileWriter`; F9 |
 | `dng-embed-modified-profile` | `DngCopier` relocates pixel data and replaces profile tags; `-profile` flag; F10 |
 | `render-16bit-output` | 16-bit TIFF (`-16`) and PNG (`-png`) output; F11 |
-| `cpu-gpu-shared-render-interface` | `IRenderBackend` with CPU and GPU backends; GPU declines unsupported renders; F12 |
+| `cpu-gpu-shared-render-interface` | `IRenderBackend` with CPU and GPU backends (`RenderRgb8`, `RenderRgb16`); GPU declines unsupported renders; F12 |
 | `golden-artifacts-missing` | Goldens are local artifacts; README and `capture.ps1` corrected; F13 |
 | `golden-rendered-diff` | `GoldenRenderedDiffTests` — ΔE2000 mean / p99 per sample; F13 |
 | `profile-gain-table-map` | Gain table map parsed (G1), read (G2), applied in render (G3), matches native on samples 05–08 (G4) |

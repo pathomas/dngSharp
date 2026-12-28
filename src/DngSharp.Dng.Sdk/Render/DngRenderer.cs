@@ -457,7 +457,7 @@ public static class DngRenderer
             throw new ArgumentException("RenderRgb16 requires ToneMapToSdr = true.", nameof(s));
         var linear = RenderLinear(n, s, host);
         int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
-        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear, IsHdrOutput(n, s));
+        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear, IsHdrOutput(n, s), host);
         MaskCompositor.CompositeAgainstWhite16(rgb, n.Mask, w, h);
         return rgb;
     }
@@ -470,7 +470,7 @@ public static class DngRenderer
     {
         ArgumentNullException.ThrowIfNull(linear);
         int w = (int)linear.Bounds.W, h = (int)linear.Bounds.H;
-        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear, linearOutput);
+        var rgb = global::DngSharp.Dng.Sdk.Render.Quantize16.Gamma(linear, linearOutput, host);
         MaskCompositor.CompositeAgainstWhite16(rgb, mask, w, h);
         return rgb;
     }
