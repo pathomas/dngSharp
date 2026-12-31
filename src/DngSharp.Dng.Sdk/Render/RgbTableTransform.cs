@@ -79,7 +79,8 @@ public sealed class RgbTableTransform
 
     /// <summary>
     /// The transform as plain data for the GPU kernel: the normalised samples, the two matrices and the
-    /// gamma and gamut flags. The plan describes the SDR path (overrange off), as the GPU renders.
+    /// gamma and gamut flags. The same plan serves SDR and HDR: the kernel applies the overrange rules of
+    /// <see cref="Apply"/> itself.
     /// </summary>
     public RgbTableGpuPlan GpuPlan()
     {
