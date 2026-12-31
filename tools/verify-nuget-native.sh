@@ -30,8 +30,18 @@ required=(
   "runtimes/win-x64/native/brotlicommon.dll"
   "runtimes/win-x64/native/brotlidec.dll"
   "runtimes/win-x64/native/brotlienc.dll"
+  # Linux / macOS companions carry the name their dependents ask for (the
+  # SONAME / install name), so these change with the libjxl / Brotli ABI.
   "runtimes/linux-x64/native/libjxl.so"
+  "runtimes/linux-x64/native/libjxl_cms.so.0.11"
+  "runtimes/linux-x64/native/libbrotlicommon.so.1"
+  "runtimes/linux-x64/native/libbrotlidec.so.1"
+  "runtimes/linux-x64/native/libbrotlienc.so.1"
   "runtimes/osx-arm64/native/libjxl.dylib"
+  "runtimes/osx-arm64/native/libjxl_cms.0.11.dylib"
+  "runtimes/osx-arm64/native/libbrotlicommon.1.dylib"
+  "runtimes/osx-arm64/native/libbrotlidec.1.dylib"
+  "runtimes/osx-arm64/native/libbrotlienc.1.dylib"
 )
 
 status=0
@@ -46,7 +56,7 @@ done
 
 # Native binaries must never sit in lib/: NuGet would hand them to the
 # compiler as references and break consumer builds.
-leaked=$(grep -E '^lib/[^/]+/.*\.(so|dylib)$|^lib/[^/]+/(jxl|jxl_cms|brotli[a-z]*)\.dll$' <<<"$entries" || true)
+leaked=$(grep -E '^lib/[^/]+/.*\.(so(\.[0-9.]+)?|dylib)$|^lib/[^/]+/(jxl|jxl_cms|brotli[a-z]*)\.dll$' <<<"$entries" || true)
 if [ -n "$leaked" ]; then
   echo "native libraries leaked into lib/:" >&2
   echo "$leaked" >&2
@@ -54,7 +64,7 @@ if [ -n "$leaked" ]; then
 fi
 
 if [ "$status" -ne 0 ]; then
-  echo "error: $nupkg is missing native libjxl assets (see pathomas/dngSharp#8)" >&2
+  echo "error: $nupkg is missing native libjxl assets (see pathomas/dngSharp#8, #21)" >&2
   exit 1
 fi
 echo "all native libjxl assets present in $nupkg"

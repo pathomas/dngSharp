@@ -11,8 +11,8 @@ shipped in the root of the `DngSharp.Dng.Sdk` package.
 | Component | Version | License | How it is included |
 |---|---|---|---|
 | Adobe DNG SDK | 1.7.1 | Adobe DNG SDK License Agreement | The managed assemblies under `lib/net10.0/` are a C# port of this SDK |
-| libjxl (JPEG XL reference implementation) | v0.11.2 | BSD-3-Clause, plus the libjxl patent grant | Compiled into `runtimes/<rid>/native/` (`jxl.dll`, `jxl_cms.dll`, `libjxl.so`, `libjxl.dylib`) |
-| Brotli | commit `36533a866ed1ca4b75cf049f4521e4ec5fe24727` (libjxl v0.11.2 submodule) | MIT | Compiled into the native libjxl binaries; `brotlicommon.dll`, `brotlidec.dll`, `brotlienc.dll` on win-x64 |
+| libjxl (JPEG XL reference implementation) | v0.11.2 | BSD-3-Clause, plus the libjxl patent grant | Compiled into `runtimes/<rid>/native/` (`jxl.dll`, `jxl_cms.dll` on win-x64; `libjxl.so`, `libjxl_cms.so.0.11` on linux-x64; `libjxl.dylib`, `libjxl_cms.0.11.dylib` on osx-arm64) |
+| Brotli | commit `36533a866ed1ca4b75cf049f4521e4ec5fe24727` (libjxl v0.11.2 submodule) | MIT | Shipped next to the native libjxl binaries in `runtimes/<rid>/native/`: `brotlicommon.dll`, `brotlidec.dll`, `brotlienc.dll` on win-x64; `libbrotlicommon.so.1`, `libbrotlidec.so.1`, `libbrotlienc.so.1` on linux-x64; `libbrotlicommon.1.dylib`, `libbrotlidec.1.dylib`, `libbrotlienc.1.dylib` on osx-arm64 |
 | Highway | 1.2.0 (commit `457c891775a7397bdb0376bb1031e6e027af1c48`, libjxl v0.11.2 submodule) | Apache-2.0 or BSD-3-Clause (dual-licensed) | Compiled into the native libjxl binaries |
 | skcms | commit `b2e692629c1fb19342517d7fb61f1cf83d075492` (libjxl v0.11.2 submodule) | BSD-3-Clause | Compiled into the native libjxl color-management code (`jxl_cms`) |
 

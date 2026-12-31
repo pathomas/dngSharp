@@ -12,9 +12,10 @@ namespace DngSharp.Dng.Sdk.Jxl.Native;
 ///
 /// <para><b>Native dependency:</b> requires <c>jxl.dll</c> (Windows) /
 /// <c>libjxl.so</c> (Linux) / <c>libjxl.dylib</c> (macOS) on the loader
-/// path. CI builds and places this under
+/// path, together with the <c>jxl_cms</c> and Brotli libraries it loads.
+/// CI builds and places these under
 /// <c>src/DngSharp.Dng.Sdk.Jxl/runtimes/&lt;rid&gt;/native/</c> where the .csproj
-/// glob copies it to the output directory. For local development run
+/// glob copies them to the output directory. For local development run
 /// <c>tools/build-libjxl.ps1</c>.</para>
 /// </summary>
 internal static partial class LibJxl
