@@ -599,7 +599,7 @@ public static class DngRenderer
             : null;
     }
 
-    private const string XmpCrsNamespace = "http://ns.adobe.com/camera-raw-settings/1.0/";
+    internal const string XmpCrsNamespace = "http://ns.adobe.com/camera-raw-settings/1.0/";
 
     /// <summary>
     /// Lightroom's <c>crs:Exposure2012</c> (stops) from an XMP packet, or null when absent, unreadable or the packet does
@@ -632,7 +632,7 @@ public static class DngRenderer
     /// The first top-level <c>rdf:Description</c> property <paramref name="ns"/>:<paramref name="name"/> (attribute,
     /// element or qualified <c>rdf:value</c>), or null when absent or when the whole packet does not parse.
     /// </summary>
-    private static string? XmpTopLevelProperty(ReadOnlySpan<byte> packet, string ns, string name)
+    internal static string? XmpTopLevelProperty(ReadOnlySpan<byte> packet, string ns, string name)
     {
         if (packet.IsEmpty || packet.Length > MaxXmpBytes) return null;
         string? value = null;

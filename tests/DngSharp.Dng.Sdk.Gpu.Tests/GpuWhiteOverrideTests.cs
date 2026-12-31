@@ -15,6 +15,35 @@ public class GpuWhiteOverrideTests(GpuFixture gpu) : IClassFixture<GpuFixture>
     [Fact]
     public void Gpu_matches_cpu_with_a_white_override()
     {
+        var n = Negative();
+        var s = new RenderSettings { WhiteXy = new XyCoord(0.4369, 0.4041) };
+        var backend = new GpuRenderBackend(gpu.Pipeline);
+        Assert.True(backend.CanRender(n, s));
+
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = backend.RenderRgb8(n, s);
+
+        Assert.True(LargestDifference(cpu, dev) <= 2, $"max code difference {LargestDifference(cpu, dev)}");
+        Assert.True(LargestDifference(backend.RenderRgb8(n, new RenderSettings()), dev) > 10);
+    }
+
+    [Fact]
+    public void Gpu_matches_cpu_with_develop_sliders()
+    {
+        var n = Negative();
+        var s = new DevelopSliders(20, -60, 50, 30, -20, 40, 10).Apply(n, new RenderSettings());
+        var backend = new GpuRenderBackend(gpu.Pipeline);
+        Assert.True(backend.CanRender(n, s));
+
+        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
+        var dev = backend.RenderRgb8(n, s);
+
+        Assert.True(LargestDifference(cpu, dev) <= 2, $"max code difference {LargestDifference(cpu, dev)}");
+        Assert.True(LargestDifference(backend.RenderRgb8(n, new RenderSettings()), dev) > 10);
+    }
+
+    private static PreparedNegative Negative()
+    {
         const int w = 96, h = 64;
         var img = new SimpleImage(new DngRect(0, 0, h, w), 3, PixelType.Float32);
         var tile = img.GetTile(img.Bounds);
@@ -41,17 +70,7 @@ public class GpuWhiteOverrideTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         });
         var shared = new DngShared();
         shared.SetAsShotNeutral(DngVector.Of(0.55, 1.0, 0.68));
-        var n = new PreparedNegative { Stage3 = img, Shared = shared, Profile = profile };
-
-        var s = new RenderSettings { WhiteXy = new XyCoord(0.4369, 0.4041) };
-        var backend = new GpuRenderBackend(gpu.Pipeline);
-        Assert.True(backend.CanRender(n, s));
-
-        var cpu = new CpuRenderBackend().RenderRgb8(n, s);
-        var dev = backend.RenderRgb8(n, s);
-
-        Assert.True(LargestDifference(cpu, dev) <= 2, $"max code difference {LargestDifference(cpu, dev)}");
-        Assert.True(LargestDifference(backend.RenderRgb8(n, new RenderSettings()), dev) > 10);
+        return new PreparedNegative { Stage3 = img, Shared = shared, Profile = profile };
     }
 
     private static HueSatMap Map(float hueShift)
