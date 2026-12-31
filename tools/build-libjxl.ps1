@@ -101,8 +101,14 @@ if ($IsWindows) {
     }
     $generator = if ($vsMajor -ge 18) { 'Visual Studio 18 2026' } else { 'Visual Studio 17 2022' }
     $cmakeArgs += '-G', $generator, '-A', 'x64'
+} elseif ($IsLinux) {
+    $cmake = 'cmake'
+    # Every library looks for its dependencies in its own folder.
+    $cmakeArgs += '-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON', '-DCMAKE_INSTALL_RPATH=$ORIGIN'
 } else {
     $cmake = 'cmake'
+    # tools/collect-libjxl.sh rewrites install names and run paths; reserve header room for it.
+    $cmakeArgs += '-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-headerpad_max_install_names'
 }
 
 & $cmake @cmakeArgs
@@ -111,8 +117,10 @@ if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
 & $cmake --build $buildDir --config Release --parallel
 if ($LASTEXITCODE -ne 0) { throw "cmake build failed" }
 
-& $cmake --install $buildDir --prefix $instDir --config Release
-if ($LASTEXITCODE -ne 0) { throw "cmake install failed" }
+if ($IsWindows) {
+    & $cmake --install $buildDir --prefix $instDir --config Release
+    if ($LASTEXITCODE -ne 0) { throw "cmake install failed" }
+}
 
 # Find and copy the library to the project runtimes/ directory.
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
@@ -132,18 +140,14 @@ if ($IsWindows) {
         Copy-Item $src (Join-Path $outDir $dll) -Force
     }
     Write-Host "Done: $outDir" -ForegroundColor Green
-} elseif ($IsLinux) {
-    $src = Get-ChildItem $instDir -Filter 'libjxl.so.*' -Recurse |
-           Where-Object { -not $_.LinkType } |
-           Select-Object -First 1
-    if ($null -eq $src) { throw "Could not locate libjxl.so.* under $instDir" }
-    Copy-Item $src.FullName $outLib -Force
-    Write-Host "Done: $outLib" -ForegroundColor Green
 } else {
-    $src = Get-ChildItem $instDir -Filter 'libjxl.*.dylib' -Recurse |
-           Where-Object { -not $_.LinkType } |
-           Select-Object -First 1
-    if ($null -eq $src) { throw "Could not locate libjxl.*.dylib under $instDir" }
-    Copy-Item $src.FullName $outLib -Force
-    Write-Host "Done: $outLib" -ForegroundColor Green
+    # libjxl plus libjxl_cms and Brotli, each under the name the others ask
+    # for, then check the set resolves inside its own folder.
+    $unixBuildDir = "$buildDir".Replace('\', '/')
+    $unixOutDir   = "$outDir".Replace('\', '/')
+    & bash (Join-Path $PSScriptRoot 'collect-libjxl.sh') $unixBuildDir $unixOutDir
+    if ($LASTEXITCODE -ne 0) { throw "collect-libjxl.sh failed" }
+    & bash (Join-Path $PSScriptRoot 'verify-libjxl-deps.sh') $unixOutDir
+    if ($LASTEXITCODE -ne 0) { throw "verify-libjxl-deps.sh failed" }
+    Write-Host "Done: $outDir" -ForegroundColor Green
 }

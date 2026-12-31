@@ -3,8 +3,13 @@ name: build-libjxl
 # Reusable workflow: builds libjxl 0.11.2 (vendored under
 # dng_sdk_1_7_1/libjxl/libjxl/) as a Release shared library for each supported
 # RID. Results are cached keyed on the libjxl version header (changes only on
-# upstream upgrades) and uploaded as per-RID artifacts consumed by callers
+# upstream upgrades) plus the files that decide how the output is built and
+# collected, and uploaded as per-RID artifacts consumed by callers
 # (ci.yml, publish.yml).
+#
+# Every artifact is self-contained: libjxl plus libjxl_cms and the three
+# Brotli libraries, each of which looks for the others in its own folder
+# (see tools/collect-libjxl.sh and tools/verify-libjxl-deps.sh).
 
 on:
   workflow_call:
@@ -36,9 +41,11 @@ jobs:
       - id: set
         shell: bash
         run: |
-          include='[{"os":"windows-latest","rid":"win-x64","libname":"jxl.dll"},{"os":"ubuntu-latest","rid":"linux-x64","libname":"libjxl.so"}]'
+          # ubuntu-24.04 (glibc 2.39), not ubuntu-latest: the build image
+          # sets the oldest glibc the Linux libraries load on.
+          include='[{"os":"windows-latest","rid":"win-x64","libname":"jxl.dll"},{"os":"ubuntu-24.04","rid":"linux-x64","libname":"libjxl.so"}]'
           if [ "${{ inputs.include_macos }}" = "true" ]; then
-            include='[{"os":"windows-latest","rid":"win-x64","libname":"jxl.dll"},{"os":"ubuntu-latest","rid":"linux-x64","libname":"libjxl.so"},{"os":"macos-latest","rid":"osx-arm64","libname":"libjxl.dylib"}]'
+            include='[{"os":"windows-latest","rid":"win-x64","libname":"jxl.dll"},{"os":"ubuntu-24.04","rid":"linux-x64","libname":"libjxl.so"},{"os":"macos-latest","rid":"osx-arm64","libname":"libjxl.dylib"}]'
           fi
           echo "matrix={\"include\":$include}" >> "$GITHUB_OUTPUT"
 
@@ -48,6 +55,10 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJson(needs.set-matrix.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    env:
+      # Oldest macOS the dylibs load on (otherwise: the runner's own version).
+      # CMake reads it on macOS; it has no effect on the other platforms.
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
       - uses: actions/checkout@v4
 
@@ -64,41 +75,57 @@ jobs:
         uses: actions/cache@v4
         with:
           path: libjxl-out
-          # Key on the version header + CMakeLists to invalidate when libjxl is upgraded.
-          key: libjxl-${{ matrix.rid }}-${{ hashFiles('dng_sdk_1_7_1/libjxl/libjxl/lib/include/jxl/version.h', 'dng_sdk_1_7_1/libjxl/libjxl/CMakeLists.txt') }}
+          # Key on the version header + CMakeLists to invalidate when libjxl
+          # is upgraded, and on this workflow + the collect script so a change
+          # to how the libraries are built or collected is not served from an
+          # old cache entry.
+          key: libjxl-${{ matrix.rid }}-${{ matrix.os }}-${{ hashFiles('dng_sdk_1_7_1/libjxl/libjxl/lib/include/jxl/version.h', 'dng_sdk_1_7_1/libjxl/libjxl/CMakeLists.txt') }}-${{ hashFiles('.github/workflows/build-libjxl.yml', 'tools/collect-libjxl.sh') }}
 
+      # Linux: every library looks for its dependencies in its own folder.
+      # $ORIGIN is single-quoted so bash passes it through literally.
+      # macOS: the install names and run paths are rewritten afterwards by
+      # tools/collect-libjxl.sh; the linker flag reserves header room for it.
       - name: Configure libjxl
         if: steps.cache-jxl.outputs.cache-hit != 'true'
-        run: >
-          cmake -B libjxl-build
-          -S dng_sdk_1_7_1/libjxl/libjxl
-          -DCMAKE_BUILD_TYPE=Release
-          -DBUILD_SHARED_LIBS=ON
-          -DBUILD_TESTING=OFF
-          -DJPEGXL_ENABLE_TOOLS=OFF
-          -DJPEGXL_ENABLE_TESTS=OFF
-          -DJPEGXL_ENABLE_BENCHMARK=OFF
-          -DJPEGXL_ENABLE_EXAMPLES=OFF
-          -DJPEGXL_ENABLE_MANPAGES=OFF
-          -DJPEGXL_ENABLE_JNI=OFF
-          -DJPEGXL_ENABLE_JPEGLI=OFF
-          -DJPEGXL_ENABLE_VIEWERS=OFF
-          -DJPEGXL_ENABLE_SJPEG=OFF
-          -DJPEGXL_FORCE_SYSTEM_BROTLI=OFF
-          -DJPEGXL_FORCE_SYSTEM_HWY=OFF
+        shell: bash
+        run: |
+          extra=()
+          case "$RUNNER_OS" in
+            Linux) extra=(-DCMAKE_BUILD_WITH_INSTALL_RPATH=ON '-DCMAKE_INSTALL_RPATH=$ORIGIN') ;;
+            macOS) extra=(-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-headerpad_max_install_names) ;;
+          esac
+          cmake -B libjxl-build \
+            -S dng_sdk_1_7_1/libjxl/libjxl \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON \
+            -DBUILD_TESTING=OFF \
+            -DJPEGXL_ENABLE_TOOLS=OFF \
+            -DJPEGXL_ENABLE_TESTS=OFF \
+            -DJPEGXL_ENABLE_BENCHMARK=OFF \
+            -DJPEGXL_ENABLE_EXAMPLES=OFF \
+            -DJPEGXL_ENABLE_MANPAGES=OFF \
+            -DJPEGXL_ENABLE_JNI=OFF \
+            -DJPEGXL_ENABLE_JPEGLI=OFF \
+            -DJPEGXL_ENABLE_VIEWERS=OFF \
+            -DJPEGXL_ENABLE_SJPEG=OFF \
+            -DJPEGXL_FORCE_SYSTEM_BROTLI=OFF \
+            -DJPEGXL_FORCE_SYSTEM_HWY=OFF \
+            "${extra[@]}"
 
       - name: Build libjxl
         if: steps.cache-jxl.outputs.cache-hit != 'true'
         run: cmake --build libjxl-build --config Release --parallel 2
 
+      # Only Windows collects from the install tree; Linux and macOS take the
+      # libraries from the build tree.
       - name: Install libjxl
-        if: steps.cache-jxl.outputs.cache-hit != 'true'
+        if: steps.cache-jxl.outputs.cache-hit != 'true' && runner.os == 'Windows'
         run: cmake --install libjxl-build --prefix libjxl-inst --config Release
 
       # Copy the runtime library to a flat directory under a known name so
       # downstream jobs don't have to hunt for versioned symlink targets.
       - name: Collect output (Windows)
-        if: steps.cache-jxl.outputs.cache-hit != 'true' && matrix.os == 'windows-latest'
+        if: steps.cache-jxl.outputs.cache-hit != 'true' && runner.os == 'Windows'
         shell: bash
         run: |
           mkdir -p libjxl-out
@@ -109,27 +136,23 @@ jobs:
           cp libjxl-build/third_party/brotli/Release/brotlidec.dll    libjxl-out/brotlidec.dll
           cp libjxl-build/third_party/brotli/Release/brotlienc.dll    libjxl-out/brotlienc.dll
 
-      - name: Collect output (Linux)
-        if: steps.cache-jxl.outputs.cache-hit != 'true' && matrix.os == 'ubuntu-latest'
+      # libjxl + libjxl_cms + Brotli, each under the name the others ask for.
+      - name: Collect output (Linux / macOS)
+        if: steps.cache-jxl.outputs.cache-hit != 'true' && runner.os != 'Windows'
         shell: bash
-        run: |
-          mkdir -p libjxl-out
-          # Copy the real .so file (not a symlink) with the bare name.
-          find libjxl-inst/lib -name "libjxl.so.*" -type f | head -n1 | xargs -I{} cp {} libjxl-out/libjxl.so
+        run: bash tools/collect-libjxl.sh libjxl-build libjxl-out
 
-      - name: Collect output (macOS)
-        if: steps.cache-jxl.outputs.cache-hit != 'true' && matrix.os == 'macos-latest'
+      # Runs on a cache hit too, so a stale cache entry cannot ship.
+      - name: Verify the libraries are self-contained (Linux / macOS)
+        if: runner.os != 'Windows'
         shell: bash
-        run: |
-          mkdir -p libjxl-out
-          # Copy the real dylib (not a symlink) with the bare name.
-          find libjxl-inst/lib -name "libjxl.*.dylib" -not -type l | head -n1 | xargs -I{} cp {} libjxl-out/libjxl.dylib
+        run: bash tools/verify-libjxl-deps.sh libjxl-out
 
       - name: Upload libjxl artifact (${{ matrix.rid }})
         uses: actions/upload-artifact@v4
         with:
           name: libjxl-${{ matrix.rid }}
-          # For Windows: upload the whole libjxl-out directory (jxl.dll + brotli companions).
-          # For Linux/macOS: only the main library file.
+          # The whole libjxl-out directory: libjxl plus its libjxl_cms and
+          # Brotli companions, on every platform.
           path: libjxl-out/
           if-no-files-found: error

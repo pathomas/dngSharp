@@ -60,8 +60,8 @@ New in this milestone:
 | `Stage3Renderer` | Camera-space Float32 → linear sRGB: `cameraToXyzD50` matrix, `D50→D65 Bradford CAT`, `XYZ_D65→sRGB` matrix, baseline exposure, optional tone curve; `GammaAndQuantize` helper |
 | `HdrToneMapper` | HDR → SDR: ProfileToneCurve (piecewise-linear) preferred; Reinhard fallback; operates in-place on Float32 |
 | `DngSharp.Dng.Sdk.Preview` | New project: SkiaSharp 4.148.0 wrapper; `JpegEncoder` (8-bit, quality 1–100); `WebPEncoder.EncodeSdr` (8-bit) + `EncodeHdr` (F16 VP8L for `-hdr`) |
-| `tools/build-libjxl.ps1` | Local dev script: configure (VS 17 2022, x64), build, install, copy `jxl.dll + jxl_cms.dll + brotli*.dll` to `runtimes/win-x64/native/` |
-| `.github/workflows/ci.yml` | `build-libjxl` job (win-x64 + linux-x64 + osx-arm64) with cmake cache + artifact upload; copies all companion DLLs on Windows |
+| `tools/build-libjxl.ps1` | Local dev script: configure (VS 17 2022, x64), build, install, copy `jxl.dll + jxl_cms.dll + brotli*.dll` to `runtimes/win-x64/native/`; on Linux/macOS `tools/collect-libjxl.sh` copies libjxl + libjxl_cms + Brotli from the build tree and `tools/verify-libjxl-deps.sh` checks they resolve inside their own folder |
+| `.github/workflows/ci.yml` | `build-libjxl` job (win-x64 + linux-x64 + osx-arm64) with cmake cache + artifact upload; every RID ships libjxl with its libjxl_cms and Brotli companions (Linux built on `ubuntu-24.04` / glibc 2.39 with `$ORIGIN` run paths, macOS with deployment target 14.0 and `@loader_path`) |
 | `DngSharp.Dng.Validate` flags | `-jpeg <path>` · `-webp <path>` · `-hdr` (WebP HDR; errors if used with `-jpeg`). Updated help text. |
 
 **Verified:** all 6 `images/IMG_*-HDR.dng` (iPhone ProRAW, 6000×4000, JXL LinearRaw) → 209 KB JPEG + 52 KB WebP each. 336/336 tests pass.

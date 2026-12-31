@@ -271,6 +271,22 @@ jobs:
           EOF
           dotnet run -c Release
 
+      # The runner may have libjxl / Brotli of its own, which would hide a
+      # package that is not self-contained (#21). Run the same app, published
+      # self-contained, in a bare ubuntu:24.04 container: there libjxl can
+      # only load if the package brings every library it needs.
+      - name: Smoke-test packages in a container without libjxl (linux-x64)
+        shell: bash
+        run: |
+          set -euo pipefail
+          smoke="$RUNNER_TEMP/nuget-smoke"
+          cd "$smoke"
+          dotnet publish -c Release -r linux-x64 --self-contained -o "$smoke/out"
+          docker run --rm \
+            -e DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 \
+            -v "$smoke/out:/app:ro" \
+            ubuntu:24.04 /app/NuGetSmoke
+
       - name: Upload NuGet packages artifact
         uses: actions/upload-artifact@v4
         with:

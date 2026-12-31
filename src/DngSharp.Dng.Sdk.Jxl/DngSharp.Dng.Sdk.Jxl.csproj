@@ -19,7 +19,8 @@
     Native libjxl runtime assets (libjxl 0.11.2, vendored under
     dng_sdk_1_7_1/libjxl/libjxl/).
 
-    CI builds the shared library and places it at:
+    CI builds the shared library and places it, with the jxl_cms and Brotli
+    libraries it loads, at:
       src/DngSharp.Dng.Sdk.Jxl/runtimes/<rid>/native/<libname>
 
     For local development, run  tools/build-libjxl.ps1  which does the
