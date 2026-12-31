@@ -441,22 +441,21 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
     }
 
     [Fact]
-    public void Gpu_declines_hdr_and_encoded_look_table()
+    public void Gpu_accepts_hdr_and_declines_an_encoded_look_table()
     {
         var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
         var s = new RenderSettings();
 
-        var hdr = Profile(withCurve: true);
-        hdr.DynamicRange = ProfileDynamicRange.HighDynamicRange;
-        Assert.False(gpuBackend.CanRender(Negative(hdr), s));
+        Assert.True(gpuBackend.CanRender(Negative(Hdr(Profile(withCurve: true))), s));
 
-        var look = Profile(withCurve: true);
+        var look = Hdr(Profile(withCurve: true));
         look.LookTable = new HueSatMap(2, 2, 1, new float[12]) { ValueEncoding = ProfileTableEncoding.Srgb };
-        Assert.False(gpuBackend.CanRender(Negative(look), s));
-
-        Assert.True(new CpuRenderBackend().CanRender(Negative(hdr), s));
-        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb8(Negative(hdr), s));
-        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb16(Negative(hdr), s));
+        var encoded = Negative(look);
+        Assert.False(gpuBackend.CanRender(encoded, s));
+        Assert.True(new CpuRenderBackend().CanRender(encoded, s));
+        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb8(encoded, s));
+        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb16(encoded, s));
+        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderLinear(encoded, s));
     }
 
     /// <summary>A Float32 transparency mask on the Stage 3 grid: opaque on the left, fading to clear on the right.</summary>
@@ -532,5 +531,164 @@ public class GpuRenderBackendTests(GpuFixture gpu) : IClassFixture<GpuFixture>
         var levels = new HashSet<ushort>();
         for (int i = 1; i < rgb.Length; i += 3) levels.Add(rgb[i]);
         Assert.True(levels.Count > 256, $"only {levels.Count} distinct green values");
+    }
+
+    private static DngCameraProfile Hdr(DngCameraProfile profile)
+    {
+        profile.DynamicRange = ProfileDynamicRange.HighDynamicRange;
+        return profile;
+    }
+
+    private static PreparedNegative MaskedNegative(DngCameraProfile profile, SimpleImage? mask = null) => new()
+    {
+        Stage3 = Stage3(),
+        Shared = new DngShared(),
+        Profile = profile,
+        Mask = mask,
+        UncroppedBounds = new DngRect(0, 0, H, W),
+        SemanticMasks =
+        [
+            Mask("sky", (r, c) => c / (float)(W - 1)),
+            Mask("person", (r, c) => r / (float)(H - 1)),
+        ],
+    };
+
+    /// <summary>The largest difference: absolute up to 1, relative to the first image above it.</summary>
+    private static double MaxLinearDifference(SimpleImage a, SimpleImage b)
+    {
+        Assert.Equal(a.Bounds, b.Bounds);
+        var x = a.Buffer.AsTypedSpan<float>();
+        var y = b.Buffer.AsTypedSpan<float>();
+        Assert.Equal(x.Length, y.Length);
+        double max = 0;
+        for (int i = 0; i < x.Length; i++)
+        {
+            Assert.True(float.IsFinite(y[i]), $"value {i} is {y[i]}");
+            max = System.Math.Max(max, System.Math.Abs((double)x[i] - y[i]) / System.Math.Max(1.0, System.Math.Abs((double)x[i])));
+        }
+        return max;
+    }
+
+    private static float Max(SimpleImage a)
+    {
+        float max = float.MinValue;
+        foreach (float v in a.Buffer.AsTypedSpan<float>()) max = System.Math.Max(max, v);
+        return max;
+    }
+
+    // An HDR profile with one feature, the same profile without it, and the creative look if that is the feature.
+    private static (DngCameraProfile With, DngCameraProfile Without, CreativeLook? Look) HdrFeature(string feature)
+    {
+        var with = Hdr(Profile(withCurve: true));
+        var without = Hdr(Profile(withCurve: true));
+        CreativeLook? look = null;
+        switch (feature)
+        {
+            case "curve": without = Hdr(Profile(withCurve: false)); break;
+            case "hue-sat-map": with.Illuminants[0].HueSatMap = Table(6, 4, 3, 1f); break;
+            case "hue-sat-map-2d": with.Illuminants[0].HueSatMap = Table(6, 4, 1, 1f); break;
+            case "look": with.LookTable = Table(12, 5, 4, 1f); break;
+            case "creative-look": look = new CreativeLook("Test", Table(8, 4, 3, 1f), [(0, 0), (0.1, 0.06), (1, 1)]); break;
+            case "gain-map": with.SetGainMap(GainTableSource.Ifd0, GainMapFixture()); break;
+            case "rgb-weighted": with = Hdr(RgbTablesProfile(RgbTableComposite.WeightedSum)); break;
+            case "rgb-sequential": with = Hdr(RgbTablesProfile(RgbTableComposite.Sequential)); break;
+            case "rgb-weighted-encoded": with = Hdr(RgbTablesProfile(RgbTableComposite.WeightedSum, encoded: true)); break;
+            case "rgb-sequential-encoded": with = Hdr(RgbTablesProfile(RgbTableComposite.Sequential, encoded: true)); break;
+            default: throw new ArgumentOutOfRangeException(nameof(feature));
+        }
+        return (with, without, look);
+    }
+
+    // 5.5 stops take values past 16, where the overrange encoding itself passes 1.
+    [Theory]
+    [InlineData("curve", 1.5)]
+    [InlineData("hue-sat-map", 1.5)]
+    [InlineData("hue-sat-map-2d", 1.5)]
+    [InlineData("look", 1.5)]
+    [InlineData("creative-look", 1.5)]
+    [InlineData("gain-map", 1.5)]
+    [InlineData("rgb-weighted", 1.5)]
+    [InlineData("rgb-sequential", 1.5)]
+    [InlineData("rgb-weighted-encoded", 1.5)]
+    [InlineData("rgb-sequential-encoded", 1.5)]
+    [InlineData("curve", 5.5)]
+    [InlineData("hue-sat-map", 5.5)]
+    [InlineData("hue-sat-map-2d", 5.5)]
+    [InlineData("look", 5.5)]
+    [InlineData("creative-look", 5.5)]
+    [InlineData("gain-map", 5.5)]
+    [InlineData("rgb-weighted", 5.5)]
+    [InlineData("rgb-sequential", 5.5)]
+    [InlineData("rgb-weighted-encoded", 5.5)]
+    [InlineData("rgb-sequential-encoded", 5.5)]
+    public void Gpu_linear_matches_cpu_for_an_hdr_profile(string feature, double ev)
+    {
+        var (with, without, look) = HdrFeature(feature);
+        var n = MaskedNegative(with);
+        var s = new RenderSettings(Exposure: ev, Look: look);
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+        var cpuBackend = new CpuRenderBackend();
+
+        Assert.True(gpuBackend.CanRender(n, s));
+        var cpu = cpuBackend.RenderLinear(n, s);
+        double diff = MaxLinearDifference(cpu, gpuBackend.RenderLinear(n, s));
+        Assert.True(diff < 1e-3, $"max difference {diff}");
+
+        // Guards: the render has values above 1, and the feature changes it.
+        Assert.True(Max(cpu) > 1.2f, $"max value {Max(cpu)}");
+        var plain = cpuBackend.RenderLinear(MaskedNegative(without), s with { Look = null });
+        Assert.True(MaxLinearDifference(cpu, plain) > 0.02);
+
+        Assert.True(MaxDifference(cpuBackend.RenderRgb8(n, s), gpuBackend.RenderRgb8(n, s)) <= 2);
+        int max16 = MaxDifference16(cpuBackend.RenderRgb16(n, s), gpuBackend.RenderRgb16(n, s));
+        Assert.True(max16 <= Tolerance16, $"max 16-bit code difference {max16}");
+    }
+
+    [Fact]
+    public void Gpu_ignores_highlight_recovery_for_an_hdr_profile()
+    {
+        var n = Negative(Hdr(Profile(withCurve: true)));
+        var s = new RenderSettings(Exposure: 1.0);
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+        Assert.Equal(0, MaxLinearDifference(gpuBackend.RenderLinear(n, s), gpuBackend.RenderLinear(n, s with { RecoverHighlights = true })));
+    }
+
+    [Fact]
+    public void Gpu_quantizes_an_hdr_profile_with_a_transparency_mask_as_the_cpu_does()
+    {
+        var n = MaskedNegative(Hdr(Profile(withCurve: true)), TransparencyMask());
+        var s = new RenderSettings(Exposure: 1.0);
+        int max = MaxDifference16(new CpuRenderBackend().RenderRgb16(n, s), new GpuRenderBackend(gpu.Pipeline).RenderRgb16(n, s));
+        Assert.True(max <= Tolerance16, $"max code difference {max}");
+    }
+
+    [Fact]
+    public void Gpu_linear_matches_cpu_for_an_sdr_profile_and_keeps_the_bounds()
+    {
+        var source = Stage3();
+        var moved = new SimpleImage(new DngRect(24, 16, 24 + H, 16 + W), 3, PixelType.Float32);
+        source.Buffer.AsTypedSpan<float>().CopyTo(moved.Buffer.AsTypedSpan<float>());
+        var n = new PreparedNegative { Stage3 = moved, Shared = new DngShared(), Profile = Profile(withCurve: true) };
+        var s = new RenderSettings();
+
+        var dev = new GpuRenderBackend(gpu.Pipeline).RenderLinear(n, s);
+
+        Assert.Equal(moved.Bounds, dev.Bounds);
+        double diff = MaxLinearDifference(new CpuRenderBackend().RenderLinear(n, s), dev);
+        Assert.True(diff < 2e-5, $"max difference {diff}");
+    }
+
+    [Fact]
+    public void Linear_output_does_not_need_tone_map_to_sdr()
+    {
+        var n = Negative(Hdr(Profile(withCurve: true)));
+        var s = new RenderSettings(ToneMapToSdr: false);
+        var gpuBackend = new GpuRenderBackend(gpu.Pipeline);
+
+        Assert.False(gpuBackend.CanRender(n, s));
+        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb8(n, s));
+        Assert.Throws<NotSupportedException>(() => gpuBackend.RenderRgb16(n, s));
+        double diff = MaxLinearDifference(new CpuRenderBackend().RenderLinear(n, s), gpuBackend.RenderLinear(n, s));
+        Assert.True(diff < 1e-3, $"max difference {diff}");
     }
 }

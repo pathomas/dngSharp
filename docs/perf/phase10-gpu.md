@@ -59,7 +59,7 @@ accelerator — useful for CI) or `auto` (default: CUDA → OpenCL → CPU).
 
 ## Correctness
 
-`tests/DngSharp.Dng.Sdk.Gpu.Tests` (30 tests) checks every kernel against
+`tests/DngSharp.Dng.Sdk.Gpu.Tests` (87 tests) checks every kernel against
 the CPU reference on synthetic Bayer/LinearRaw inputs and the whole
 resident path against the CPU chain. The GPU evaluates every expression in
 float32 (Pascal FP64 is 1/32 rate) where the CPU path uses double
@@ -71,6 +71,7 @@ intermediates, so all comparisons are tolerance-based. Observed vs. asserted:
 | Demosaic (4 CFA phases, odd sizes) | 0 (bit-exact) | < 1e-6 |
 | Render, no HueSatMap, 6 colour spaces ± tone curve | 1.2e-7 | < 2e-5 |
 | Render with 2.5D / 3D HueSatMap | 4.5e-7 max, 4.4e-8 mean | < 1e-3 / < 1e-5 |
+| Backend `RenderLinear`, HDR profile, each table type, +1.5 and +5.5 stops (relative above 1; CUDA and CPU accelerator) | 5.7e-5 | < 1e-3 |
 | Tone map (profile curve / luminance S-curve) | 3.6e-7 | < 1e-4 |
 | Gamma + quantize | 1 LSB, mean < 5e-5 | ≤ 1 LSB |
 | Resident `RenderToRgb8` vs CPU chain (Bayer + LinearRaw) | ≤ 1 LSB, > 1 LSB on 0 % | ≤ 2 LSB, > 1 LSB < 0.1 % |
@@ -111,10 +112,15 @@ corpus run (`corpus-2026-09-24.md`) still exceed it and need a banded render.
 Ported, device-resident: `Stage2Builder` (LUT, per-plane or repeating black,
 row/column deltas, per-plane white, clip), `DemosaicBilinear` (period-2
 edge wrap), `Stage3Renderer.Render` (camera→XYZ→output matrix chain,
-HueSatMap 2.5D/3D via `HueSatMap.CopyTo`, exposure, profile tone curve),
+HueSatMap 2.5D/3D via `HueSatMap.CopyTo`, exposure, profile tone curve, look
+tables, gain table map, masked RGB tables, and the overrange path of HDR
+profiles),
 `HdrToneMapper.Apply` (per-channel curve or luminance S-curve),
 `Stage3Renderer.GammaAndQuantize` (sRGB). LinearRaw / RGB 3-plane inputs
 skip demosaic.
+
+Not ported: **sRGB-encoded HueSatMaps and look tables**.
+`GpuRenderBackend.CanRender` is false for them.
 
 Not ported: **opcode lists**. `RenderToRgb8` documents that it assumes all
 three lists are empty (true of every file under `images/`; the benchmark

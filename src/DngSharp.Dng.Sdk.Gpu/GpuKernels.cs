@@ -50,6 +50,10 @@ public struct RenderParams
     /// instead of the camera-white clip, pins ProPhoto only below, and adds the soft shoulder after exposure.</summary>
     public int Recover;
 
+    /// <summary>HDR profile (CPU overrange): 1 keeps values above 1 and wraps the value-axis tables, the tone curve
+    /// and the RGB tables in the overrange encoding (CPU HdrEncoding). <see cref="Recover"/> is 0 then.</summary>
+    public int Overrange;
+
     public int HasHueSatMap;
     public int NativeTone;
     public int HasRamp;
@@ -299,7 +303,7 @@ public static class GpuKernels
 
         // HasHueSatMap = the ProPhoto split is active. HSV only when a table is given.
         if (p.HasHueSatMap != 0 && hsm.Length > 0)
-            ApplyHueSatMap(hsm, p.HueDivisions, p.SatDivisions, p.ValDivisions, ref or, ref og, ref ob);
+            ApplyHueSatMap(hsm, p.HueDivisions, p.SatDivisions, p.ValDivisions, p.Overrange, ref or, ref og, ref ob);
 
         // Gain table map: after the HueSatMap, before exposure (native dng_render order; CPU Stage3Renderer.Transform).
         if (p.HasGain != 0 && gain.Length > 0)
@@ -307,7 +311,7 @@ public static class GpuKernels
 
         if (p.NativeTone != 0)
         {
-            // Native SDR order: exposure, the hue-preserving tone on ProPhoto, then the
+            // Native order: exposure, the hue-preserving tone on ProPhoto, then the
             // output matrix. (Ramp and exposure tone are applied per channel and inside the chain.)
             if (p.HasRamp != 0)
             {
@@ -328,14 +332,28 @@ public static class GpuKernels
 
             // Look table after exposure and before the tone curve (dng_render.cpp; CPU Stage3Renderer.Transform).
             if (p.HasLook != 0 && look.Length > 0)
-                ApplyHueSatMap(look, p.LookHueDivisions, p.LookSatDivisions, p.LookValDivisions, ref or, ref og, ref ob);
+                ApplyHueSatMap(look, p.LookHueDivisions, p.LookSatDivisions, p.LookValDivisions, p.Overrange, ref or, ref og, ref ob);
             // A creative look's table right after (CPU Stage3Renderer, creativeLookTable).
             if (p.HasCreative != 0)
                 ApplyHueSatMap(look.SubView(p.CreativeOffset, look.Length - p.CreativeOffset),
-                    p.CreativeHueDivisions, p.CreativeSatDivisions, p.CreativeValDivisions, ref or, ref og, ref ob);
+                    p.CreativeHueDivisions, p.CreativeSatDivisions, p.CreativeValDivisions, p.Overrange, ref or, ref og, ref ob);
 
             if (curveIn.Length > 0)
+            {
+                if (p.Overrange != 0)
+                {
+                    or = HdrEncodeGpu(XMath.Max(or, 0f));
+                    og = HdrEncodeGpu(XMath.Max(og, 0f));
+                    ob = HdrEncodeGpu(XMath.Max(ob, 0f));
+                }
                 RgbToneGpu(ref or, ref og, ref ob, curveIn, curveOut, p);
+                if (p.Overrange != 0)
+                {
+                    or = HdrDecodeGpu(or);
+                    og = HdrDecodeGpu(og);
+                    ob = HdrDecodeGpu(ob);
+                }
+            }
 
             // Masked RGB tables: after the tone curve, before the output matrix (native order; CPU Stage3Renderer.Transform).
             if (p.HasRgb != 0 && rgbMeta.Length > 0)
@@ -381,6 +399,25 @@ public static class GpuKernels
     }
 
     /// <summary>
+    /// CPU <c>HdrEncoding.Encode</c>: x (256 + x) / (256 (1 + x)), as a product of two quotients so that a
+    /// large x does not overflow a float.
+    /// </summary>
+    private static float HdrEncodeGpu(float x) =>
+        x <= 0f ? x : x / (1f + x) * ((256f + x) / 256f);
+
+    /// <summary>
+    /// CPU <c>HdrEncoding.Decode</c>. Below y = 1 the root is taken in its reciprocal form: the direct one
+    /// subtracts two nearly equal numbers, which a float cannot afford.
+    /// </summary>
+    private static float HdrDecodeGpu(float y)
+    {
+        if (y <= 0f) return y;
+        float b = 256f - 256f * y;
+        float root = XMath.Sqrt(b * b + 1024f * y);
+        return b > 0f ? 512f * y / (b + root) : (root - b) * 0.5f;
+    }
+
+    /// <summary>
     /// Hue-preserving tone (mirrors <c>Stage3Renderer.RgbTone</c>): the curve is
     /// applied to the max and min channels, the middle channel is interpolated.
     /// </summary>
@@ -420,7 +457,7 @@ public static class GpuKernels
     public const int RgbMetaMaskPlane = 25;    // index of the mask plane, or -1
 
     /// <summary>
-    /// Masked RGB tables, per pixel: a port of <c>MaskedRgbTablesApplier.Apply</c> (SDR). Sequential:
+    /// Masked RGB tables, per pixel: a port of <c>MaskedRgbTablesApplier.Apply</c>. Sequential:
     /// each table in order, blended by its mask, the background taking 1 - min(1, sum of the masks).
     /// Weighted sum: each masked table at full strength weighted by its mask, the background weighted by
     /// 1 - min(1, sum), divided by the total weight (<c>RefMaskedRGBTables32</c>).
@@ -442,7 +479,7 @@ public static class GpuKernels
             {
                 int plane = (int)meta[e * RgbMetaStride + RgbMetaMaskPlane];
                 float m = plane >= 0 ? masks[plane * planeSize + maskIndex] : background;
-                ApplyRgbEntry(samples, meta, e, ref r, ref g, ref b, m);
+                ApplyRgbEntry(samples, meta, e, p.Overrange != 0, ref r, ref g, ref b, m);
             }
             return;
         }
@@ -456,7 +493,7 @@ public static class GpuKernels
             mSum += m;
             if (m <= 0f) continue;
             float tr = r, tg = g, tb = b;
-            ApplyRgbEntry(samples, meta, e, ref tr, ref tg, ref tb, 1f);
+            ApplyRgbEntry(samples, meta, e, p.Overrange != 0, ref tr, ref tg, ref tb, 1f);
             sr += tr * m;
             sg += tg * m;
             sb += tb * m;
@@ -466,7 +503,7 @@ public static class GpuKernels
         float br = r, bgv = g, bbv = b;
         for (int e = 0; e < p.RgbCount; e++)
             if (meta[e * RgbMetaStride + RgbMetaBackground] != 0f)
-                ApplyRgbEntry(samples, meta, e, ref br, ref bgv, ref bbv, 1f);
+                ApplyRgbEntry(samples, meta, e, p.Overrange != 0, ref br, ref bgv, ref bbv, 1f);
         sr += br * bgWeight;
         sg += bgv * bgWeight;
         sb += bbv * bgWeight;
@@ -477,8 +514,8 @@ public static class GpuKernels
         b = sb * norm;
     }
 
-    /// <summary>One RGB table, SDR: a port of <c>RgbTableTransform.Apply</c> with overrange off.</summary>
-    private static void ApplyRgbEntry(ArrayView<float> samples, ArrayView<float> meta, int e,
+    /// <summary>One RGB table: a port of <c>RgbTableTransform.Apply</c>.</summary>
+    private static void ApplyRgbEntry(ArrayView<float> samples, ArrayView<float> meta, int e, bool overrange,
         ref float r, ref float g, ref float b, float m)
     {
         int mb = e * RgbMetaStride;
@@ -487,7 +524,9 @@ public static class GpuKernels
         int gamma = (int)meta[mb + RgbMetaGamma];
         bool hasEncode = meta[mb + RgbMetaHasEncode] != 0f;
         bool hasDecode = meta[mb + RgbMetaHasDecode] != 0f;
-        bool hasGamut = meta[mb + RgbMetaExtendGamut] != 0f;
+        // An overrange table without a matrix uses identity, and always extends (as RgbTableTransform.Apply).
+        bool hasMatrix = hasEncode || overrange;
+        bool hasGamut = meta[mb + RgbMetaExtendGamut] != 0f || (!hasEncode && overrange);
 
         // Sanitise first, then keep the input for the mask blend (as RgbTableTransform.Apply does).
         r = RgbFinite(r);
@@ -496,11 +535,21 @@ public static class GpuKernels
         float srcR = r, srcG = g, srcB = b;
 
         float dR = 0f, dG = 0f, dB = 0f;
-        if (hasEncode)
+        if (hasMatrix)
         {
-            float rr = RgbMat(meta, mb + RgbMetaEncode, 0, r, g, b);
-            float gg = RgbMat(meta, mb + RgbMetaEncode, 1, r, g, b);
-            float bb = RgbMat(meta, mb + RgbMetaEncode, 2, r, g, b);
+            float rr = r, gg = g, bb = b;
+            if (hasEncode)
+            {
+                rr = RgbMat(meta, mb + RgbMetaEncode, 0, r, g, b);
+                gg = RgbMat(meta, mb + RgbMetaEncode, 1, r, g, b);
+                bb = RgbMat(meta, mb + RgbMetaEncode, 2, r, g, b);
+            }
+            if (overrange)
+            {
+                rr = HdrEncodeGpu(XMath.Max(rr, 0f));
+                gg = HdrEncodeGpu(XMath.Max(gg, 0f));
+                bb = HdrEncodeGpu(XMath.Max(bb, 0f));
+            }
             r = RgbPin01(rr);
             g = RgbPin01(gg);
             b = RgbPin01(bb);
@@ -531,7 +580,7 @@ public static class GpuKernels
             b = RgbGammaDecode(gamma, b);
         }
 
-        if (hasEncode)
+        if (hasMatrix)
         {
             if (hasGamut)
             {
@@ -539,16 +588,22 @@ public static class GpuKernels
                 g += dG;
                 b += dB;
             }
+            if (overrange)
+            {
+                r = HdrDecodeGpu(XMath.Max(r, 0f));
+                g = HdrDecodeGpu(XMath.Max(g, 0f));
+                b = HdrDecodeGpu(XMath.Max(b, 0f));
+            }
             if (hasDecode)
             {
                 float rDst = RgbMat(meta, mb + RgbMetaDecode, 0, r, g, b);
                 float gDst = RgbMat(meta, mb + RgbMetaDecode, 1, r, g, b);
                 float bDst = RgbMat(meta, mb + RgbMetaDecode, 2, r, g, b);
-                r = RgbPin01(rDst);
-                g = RgbPin01(gDst);
-                b = RgbPin01(bDst);
+                r = rDst;
+                g = gDst;
+                b = bDst;
             }
-            else
+            if (!overrange)
             {
                 r = RgbPin01(r);
                 g = RgbPin01(g);
@@ -661,7 +716,8 @@ public static class GpuKernels
     /// <summary>
     /// Gain table map, per pixel (mirrors <c>GainTableMapApplier.Apply</c> on the CPU, native
     /// <c>RefBaselineProfileGainTableMap</c>): the weight from the pixel's levels picks a table entry,
-    /// and the gain is a trilinear blend of the grid cell around the pixel. SDR: the result is clamped to 0..1.
+    /// and the gain is a trilinear blend of the grid cell around the pixel.
+    /// The result is clamped to 0..1, except for an HDR profile.
     /// </summary>
     private static void ApplyGainGpu(ArrayView<float> e, RenderParams p, ref float r, ref float g, ref float b, int x, int y)
     {
@@ -702,6 +758,14 @@ public static class GpuKernels
         float g10 = e[i10 + w0] + (e[i10 + w1] - e[i10 + w0]) * wf;
         float g11 = e[i11 + w0] + (e[i11 + w1] - e[i11 + w0]) * wf;
         float gain = (g00 + (g01 - g00) * xf) + ((g10 + (g11 - g10) * xf) - (g00 + (g01 - g00) * xf)) * yf;
+
+        if (p.Overrange != 0)
+        {
+            r *= gain;
+            g *= gain;
+            b *= gain;
+            return;
+        }
 
         // Recovered highlights keep values above 1 (CPU: GainTableMapApplier with overrange).
         float top = p.Recover != 0 ? float.MaxValue : 1f;
@@ -801,10 +865,19 @@ public static class GpuKernels
         return cout[lo] + t * (cout[hi] - cout[lo]);
     }
 
-    /// <summary>Mirrors <c>HueSatMap.Apply</c> (2.5-D and full 3-D paths; linear encoding, SDR). Used for the HueSatMap and the look table.</summary>
-    private static void ApplyHueSatMap(ArrayView<float> tbl, int hueDiv, int satDiv, int valDiv, ref float r, ref float g, ref float b)
+    /// <summary>Mirrors <c>HueSatMap.Apply</c> (2.5-D and full 3-D paths; linear value encoding). Used for the HueSatMap and the look tables.</summary>
+    private static void ApplyHueSatMap(ArrayView<float> tbl, int hueDiv, int satDiv, int valDiv, int overrange, ref float r, ref float g, ref float b)
     {
         float rr = XMath.Max(r, 0f), gg = XMath.Max(g, 0f), bb = XMath.Max(b, 0f);
+
+        // HDR profiles encode around a table with a value axis (CPU HueSatMap.Apply).
+        bool encode = overrange != 0 && valDiv > 1;
+        if (encode)
+        {
+            rr = HdrEncodeGpu(rr);
+            gg = HdrEncodeGpu(gg);
+            bb = HdrEncodeGpu(bb);
+        }
 
         // RGB → HSV (hue 0..6)
         float v = XMath.Max(rr, XMath.Max(gg, bb));
@@ -919,6 +992,13 @@ public static class GpuKernels
         else
         {
             r = v; g = v; b = v;
+        }
+
+        if (encode)
+        {
+            r = HdrDecodeGpu(r);
+            g = HdrDecodeGpu(g);
+            b = HdrDecodeGpu(b);
         }
     }
 

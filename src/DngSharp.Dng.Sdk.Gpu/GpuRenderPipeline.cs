@@ -53,7 +53,14 @@ public sealed record GpuRenderParams(
     MaskedRgbTablesGpuPlan? RgbTables = null,
     HueSatMap? LookTable = null,
     HueSatMap? CreativeLookTable = null,
-    bool RecoverHighlights = false);
+    bool RecoverHighlights = false)
+{
+    /// <summary>
+    /// HDR profile (CPU overrange): values above 1 are kept, and the tables and the tone curve run inside the
+    /// overrange encoding. Always native order. <see cref="RecoverHighlights"/> has no effect with it.
+    /// </summary>
+    public bool Overrange { get; init; }
+}
 
 /// <summary>
 /// Device-resident Stage 1 → SDR RGB8 render. The raw image is uploaded
@@ -201,20 +208,30 @@ public sealed class GpuRenderPipeline : IDisposable
     public SimpleImage Render(SimpleImage stage3, GpuRenderParams render, DngRect? crop = null)
     {
         ArgumentNullException.ThrowIfNull(stage3);
+        var cropRect = crop ?? stage3.Bounds;
+        // Match ImageCrop.Crop: the result is rebased to origin (0,0).
+        return RenderTo(stage3, render, cropRect, new DngRect(0, 0, (int)cropRect.H, (int)cropRect.W));
+    }
+
+    /// <summary><see cref="Render"/> of the whole image, keeping its bounds as <c>Stage3Renderer.Render</c> does.</summary>
+    internal SimpleImage RenderWithBounds(SimpleImage stage3, GpuRenderParams render) =>
+        RenderTo(stage3, render, stage3.Bounds, stage3.Bounds);
+
+    private SimpleImage RenderTo(SimpleImage stage3, GpuRenderParams render, DngRect cropRect, DngRect resultBounds)
+    {
+        ArgumentNullException.ThrowIfNull(stage3);
         ArgumentNullException.ThrowIfNull(render);
         RequireFloat32(stage3, nameof(stage3));
         if (stage3.Planes != 3)
             throw new ArgumentException("Render expects a 3-plane Stage-3 image.", nameof(stage3));
 
-        var cropRect = crop ?? stage3.Bounds;
         int cw = (int)cropRect.W, ch = (int)cropRect.H;
         using var src = Upload<float>(stage3);
         using var dst = _acc.Allocate1D<float>((long)cw * ch * 3);
         RenderOnDevice(src.View, (int)stage3.Bounds.W, (int)stage3.Bounds.H,
             cropRect.L - stage3.Bounds.L, cropRect.T - stage3.Bounds.T, cw, ch, render, dst.View);
         _acc.Synchronize();
-        // Match ImageCrop.Crop: the cropped result is rebased to origin (0,0).
-        return Download(dst.View, new DngRect(0, 0, ch, cw), 3);
+        return Download(dst.View, resultBounds, 3);
     }
 
     /// <summary>GPU equivalent of <c>HdrToneMapper.Apply</c> (in place).</summary>
@@ -445,6 +462,10 @@ public sealed class GpuRenderPipeline : IDisposable
             p.ToneNop = 1;
         }
 
+        // As Stage3Renderer.Render: an HDR profile always takes the native order.
+        bool native = render.NativeSdrTone || render.Overrange;
+        p.Overrange = render.Overrange ? 1 : 0;
+
         DngMatrix a, b;
         // Split at ProPhoto whenever a HueSatMap or tone curve is present, so the
         // tone curve runs in ProPhoto as on the CPU path.
@@ -454,12 +475,12 @@ public sealed class GpuRenderPipeline : IDisposable
             p.SatDivisions = hsm.SatDivisions;
             p.ValDivisions = hsm.ValDivisions;
         }
-        if (render.HueSatMap is not null || render.NativeSdrTone)
+        if (render.HueSatMap is not null || native)
         {
             a = Stage3Renderer.CameraToOutputSpace(render.CameraToXyzD50, OutputColorSpace.ProPhotoRgb);
             b = Stage3Renderer.ProPhotoToOutputSpace(render.ColorSpace);
             p.HasHueSatMap = 1;
-            p.NativeTone = render.NativeSdrTone ? 1 : 0;
+            p.NativeTone = native ? 1 : 0;
         }
         else
         {
@@ -472,7 +493,7 @@ public sealed class GpuRenderPipeline : IDisposable
         p.A20 = (float)a[2, 0]; p.A21 = (float)a[2, 1]; p.A22 = (float)a[2, 2];
         var cw = render.CameraWhite ?? DngVector.Of(1.0, 1.0, 1.0);
         p.ClipR = (float)cw[0]; p.ClipG = (float)cw[1]; p.ClipB = (float)cw[2];
-        p.Recover = render.RecoverHighlights && render.NativeSdrTone ? 1 : 0;
+        p.Recover = render.RecoverHighlights && native && !render.Overrange ? 1 : 0;
         p.B00 = (float)b[0, 0]; p.B01 = (float)b[0, 1]; p.B02 = (float)b[0, 2];
         p.B10 = (float)b[1, 0]; p.B11 = (float)b[1, 1]; p.B12 = (float)b[1, 2];
         p.B20 = (float)b[2, 0]; p.B21 = (float)b[2, 1]; p.B22 = (float)b[2, 2];
