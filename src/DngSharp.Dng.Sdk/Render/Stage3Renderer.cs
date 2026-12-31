@@ -153,18 +153,26 @@ public static class Stage3Renderer
 
     /// <summary>
     /// The temperature to blend a profile's HueSatMap at: the temperature of the white the render uses
-    /// (<see cref="ResolveWhiteXy"/>), as native blends at <c>spec->WhiteXY ()</c> (dng_render.cpp,
+    /// (<see cref="ResolveWhiteXy(DngCameraProfile?, DngShared)"/>), as native blends at <c>spec->WhiteXY ()</c> (dng_render.cpp,
     /// HueSatMapForWhite). Falls back to <see cref="EstimateAsShotKelvin"/> when the profile has no colour matrix.
     /// </summary>
     public static double ResolveHueSatKelvin(DngCameraProfile? profile, DngShared shared) =>
-        ResolveWhiteXy(profile, shared) is { } white
+        ResolveHueSatKelvin(profile, shared, whiteXy: null);
+
+    /// <summary>
+    /// As <see cref="ResolveHueSatKelvin(DngCameraProfile?, DngShared)"/>, for a render with the white
+    /// <paramref name="whiteXy"/> (<see cref="RenderSettings.WhiteXy"/>). Null or an invalid white is the file's own;
+    /// without a colour matrix it is ignored.
+    /// </summary>
+    public static double ResolveHueSatKelvin(DngCameraProfile? profile, DngShared shared, XyCoord? whiteXy) =>
+        ResolveWhiteXy(profile, shared, whiteXy) is { } white
             ? Color.Cct.CctRobertson.XyToTemperatureTint(white).Kelvin
             : EstimateAsShotKelvin(shared);
 
     /// <summary>
     /// A coarse as-shot temperature from shared metadata alone: AsShotWhiteXY converted directly, 6500 K for
     /// AsShotNeutral (no profile is available here to solve it), or 6500 K when neither is present. It is not
-    /// the white the render uses; for a HueSatMap use <see cref="ResolveHueSatKelvin"/>.
+    /// the white the render uses; for a HueSatMap use <see cref="ResolveHueSatKelvin(DngCameraProfile?, DngShared)"/>.
     /// </summary>
     public static double EstimateAsShotKelvin(DngShared shared)
     {
@@ -186,14 +194,22 @@ public static class Stage3Renderer
     /// <para>With no white tag the white point is D55, as native uses (dng_render.cpp). Profiles without a
     /// forward matrix use the ColorMatrix-only camera-to-PCS (native's <c>fPCStoCamera</c> branch).</para>
     /// </summary>
-    public static DngMatrix ResolveCameraToXyzD50(DngCameraProfile? profile, DngShared shared)
+    public static DngMatrix ResolveCameraToXyzD50(DngCameraProfile? profile, DngShared shared) =>
+        ResolveCameraToXyzD50(profile, shared, whiteXy: null);
+
+    /// <summary>
+    /// As <see cref="ResolveCameraToXyzD50(DngCameraProfile?, DngShared)"/>, for a render with the white
+    /// <paramref name="whiteXy"/> (<see cref="RenderSettings.WhiteXy"/>). Null or an invalid white is the file's own;
+    /// without a colour matrix it is ignored.
+    /// </summary>
+    public static DngMatrix ResolveCameraToXyzD50(DngCameraProfile? profile, DngShared shared, XyCoord? whiteXy)
     {
         ArgumentNullException.ThrowIfNull(shared);
 
         if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null))
             return DngMatrix.Identity3x3();
 
-        var white = SelectCameraWhite(profile, shared);
+        var white = SelectCameraWhite(profile, shared, whiteXy);
 
         var fi = CameraWhitePoint.FindXyzToCamera(profile, shared, white);
         if (fi.ForwardMatrix is null)
@@ -226,12 +242,20 @@ public static class Stage3Renderer
     /// The camera white the renderer clips camera values to (native <c>fCameraWhite</c>). Identity (1,1,1)
     /// when there is no colour matrix to derive it from.
     /// </summary>
-    public static DngVector ResolveCameraWhite(DngCameraProfile? profile, DngShared shared)
+    public static DngVector ResolveCameraWhite(DngCameraProfile? profile, DngShared shared) =>
+        ResolveCameraWhite(profile, shared, whiteXy: null);
+
+    /// <summary>
+    /// As <see cref="ResolveCameraWhite(DngCameraProfile?, DngShared)"/>, for a render with the white
+    /// <paramref name="whiteXy"/> (<see cref="RenderSettings.WhiteXy"/>). Null or an invalid white is the file's own;
+    /// without a colour matrix it is ignored.
+    /// </summary>
+    public static DngVector ResolveCameraWhite(DngCameraProfile? profile, DngShared shared, XyCoord? whiteXy)
     {
         ArgumentNullException.ThrowIfNull(shared);
         if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null))
             return DngVector.Of(1.0, 1.0, 1.0);
-        var white = SelectCameraWhite(profile, shared);
+        var white = SelectCameraWhite(profile, shared, whiteXy);
         return CameraWhiteFor(CameraWhitePoint.FindXyzToCamera(profile, shared, white), white);
     }
 
@@ -240,19 +264,29 @@ public static class Stage3Renderer
     /// as-shot neutral solved to a chromaticity with AnalogBalance and CameraCalibration included, else
     /// AsShotWhiteXY, else D55. Null when the profile has no colour matrix to solve with.
     /// </summary>
-    public static XyCoord? ResolveWhiteXy(DngCameraProfile? profile, DngShared shared)
+    public static XyCoord? ResolveWhiteXy(DngCameraProfile? profile, DngShared shared) =>
+        ResolveWhiteXy(profile, shared, whiteXy: null);
+
+    /// <summary>
+    /// As <see cref="ResolveWhiteXy(DngCameraProfile?, DngShared)"/>, for a render with the white
+    /// <paramref name="whiteXy"/> (<see cref="RenderSettings.WhiteXy"/>): that white when it is valid, else the file's
+    /// own. Null when the profile has no colour matrix, whatever <paramref name="whiteXy"/> is.
+    /// </summary>
+    public static XyCoord? ResolveWhiteXy(DngCameraProfile? profile, DngShared shared, XyCoord? whiteXy)
     {
         ArgumentNullException.ThrowIfNull(shared);
         if (profile is null || profile.Illuminants.All(i => i.ColorMatrix is null)) return null;
-        return SelectCameraWhite(profile, shared);
+        return SelectCameraWhite(profile, shared, whiteXy);
     }
 
     /// <summary>
-    /// The white point native uses (dng_render.cpp): the neutral solved to a chromaticity, else
-    /// AsShotWhiteXY, else D55.
+    /// The white point native uses (dng_render.cpp): the render's own white (<c>dng_render::SetWhiteXY</c>) when valid,
+    /// else the neutral solved to a chromaticity, else AsShotWhiteXY, else D55.
     /// </summary>
-    private static XyCoord SelectCameraWhite(DngCameraProfile profile, DngShared shared)
+    private static XyCoord SelectCameraWhite(DngCameraProfile profile, DngShared shared, XyCoord? whiteXy)
     {
+        if (whiteXy is { IsValid: true } own)
+            return own;
         if (shared.AsShotNeutral is { } neutral && neutral.Count == 3 && neutral.MaxEntry() > 0.0)
             return CameraWhitePoint.NeutralToXy(profile, shared, neutral);
         if (shared.AsShotWhiteXy is { } xy && xy.IsValid)

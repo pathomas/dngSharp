@@ -1,4 +1,5 @@
 using DngSharp.Dng.Sdk.Codecs;
+using DngSharp.Dng.Sdk.Color;
 using DngSharp.Dng.Sdk.Container;
 using DngSharp.Dng.Sdk.Errors;
 using DngSharp.Dng.Sdk.Imaging;
@@ -131,7 +132,18 @@ public sealed record RenderSettings(
     double Exposure = 0.0,
     CreativeLook? Look = null,
     bool LinearNegativeExposure = false,
-    bool RecoverHighlights = false);
+    bool RecoverHighlights = false)
+{
+    /// <summary>
+    /// The white to render with (native <c>dng_render::SetWhiteXY</c>), instead of the file's AsShotNeutral or
+    /// AsShotWhiteXY: the matrices, the HueSatMap blend and the camera white all follow it. Null, or a white that is not
+    /// <see cref="XyCoord.IsValid"/>, is the file's own white. Ignored without a profile that has a colour matrix. For a
+    /// temperature and tint use <see cref="DngTemperature.GetXy"/>. Do not combine it with
+    /// <see cref="ProfileEdits.ApplyGains"/>, which scales Stage 3 for the file's own white.
+    /// </summary>
+    /// <remarks>A property, not a constructor parameter, so code compiled against the constructor keeps working.</remarks>
+    public XyCoord? WhiteXy { get; init; }
+}
 
 /// <summary>
 /// The DNG → RGB render chain. <see cref="Prepare"/> does the slow decode,
@@ -316,7 +328,7 @@ public static class DngRenderer
         ArgumentNullException.ThrowIfNull(s);
 
         var profile = s.ProfileOverride ?? n.Profile;
-        var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(profile, n.Shared);
+        var camToXyz = Stage3Renderer.ResolveCameraToXyzD50(profile, n.Shared, s.WhiteXy);
 
         // Total baseline exposure: the shared value plus the profile offset (native TotalBaselineExposure).
         double baselineExposure = n.Shared.BaselineExposure + (profile?.BaselineExposureOffset ?? 0.0);
@@ -326,7 +338,7 @@ public static class DngRenderer
         {
             // Native blends the HueSatMap at the temperature of the render's white (HueSatMapForWhite with
             // spec->WhiteXY (), dng_render.cpp), not at a separately estimated as-shot temperature.
-            hueSatMap = CameraColorMatrix.ResolveHueSatMap(p, Stage3Renderer.ResolveHueSatKelvin(p, n.Shared), Stage3Renderer.ResolveWhiteXy(p, n.Shared));
+            hueSatMap = CameraColorMatrix.ResolveHueSatMap(p, Stage3Renderer.ResolveHueSatKelvin(p, n.Shared, s.WhiteXy), Stage3Renderer.ResolveWhiteXy(p, n.Shared, s.WhiteXy));
         }
 
         // Native supportOverrange: an HDR profile keeps values above 1 through the ramp and tone.
@@ -392,7 +404,7 @@ public static class DngRenderer
             curvePoints, toneCurve, profile?.LookTable, overrange, n.OutputReferred,
             gainMap, n.UncroppedBounds, n.CropOffsetX + n.Stage3OriginX, n.CropOffsetY + n.Stage3OriginY,
             MaskedTables(profile, n),
-            Stage3Renderer.ResolveCameraWhite(profile, n.Shared),
+            Stage3Renderer.ResolveCameraWhite(profile, n.Shared, s.WhiteXy),
             s.Look?.Table,
             s.RecoverHighlights);
     }
