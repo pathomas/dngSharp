@@ -43,7 +43,7 @@ public static class HighlightRecovery
     /// <param name="r">Camera red (stage 3).</param>
     /// <param name="g">Camera green.</param>
     /// <param name="b">Camera blue.</param>
-    /// <param name="wr">Camera white, red (see <see cref="Stage3Renderer.ResolveCameraWhite"/>).</param>
+    /// <param name="wr">Camera white, red (see <c>Stage3Renderer.ResolveCameraWhite</c>).</param>
     /// <param name="wg">Camera white, green.</param>
     /// <param name="wb">Camera white, blue.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
