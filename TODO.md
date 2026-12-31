@@ -31,13 +31,17 @@
   adds a soft shoulder after exposure. Measured on the 31 files with Exposure2012 below -1.5 (linear exposure, mean dE76
   against the reference JPEGs): 14.13 -> 9.38 (better on 31/31; native tone 24.49 -> 22.32). Areas saturated in every channel stay at native's white level, so under a large linear negative exposure they render as a flat grey band (IMG_0950-HDR horizon). Not done: HDR output (gain-map JPEG) for HDR displays.
 
-- `lightroom-basic-sliders` **[next; approach awaiting the user]** — Most of the remaining gap to the reference JPEGs is
-  Lightroom Basic-panel edits we do not apply: of 266 test files about 171 set Highlights2012, Shadows2012, Whites2012,
-  Blacks2012, Contrast2012 and Vibrance, 132 Saturation (white balance is As Shot everywhere, which we match; the
-  references are plain SDR JPEGs without a gain map). Adobe does not publish these algorithms (not in the DNG SDK), so
-  they would be approximations fitted to the references. Decided: one opt-in `-xmp-develop` flag applies exposure,
-  look, highlight recovery and the supported sliders together; the default render stays native. Open: approximate all
-  sliders fitted to the references, global sliders first, or another route (the user is thinking about it).
+- `lightroom-basic-sliders` **[done as an approximation: issue #26]** — `DevelopSliders` / `-xmp-develop` (opt-in; the
+  default render stays native) applies exposure, look, linear exposure, highlight recovery, and the sliders Contrast,
+  Highlights, Shadows, Whites, Blacks, Vibrance and Saturation. Method and coefficients are Mige's: the tone sliders
+  become one curve after the profile curve (SDR profiles only), vibrance and saturation scale the look table. No kernel
+  change. Measured on 86 plain SDR edits (mean dE2000 against the reference JPEGs, exposure and look on in both):
+  6.93 -> 6.42, better on 50/86; the IMG_15xx-17xx and IMG_18xx-19xx shoots get worse (6.84 -> 7.50, 8.09 -> 8.73).
+  A leave-one-shoot-out refit did worse (6.55 to 6.71), so Mige's coefficients stay. Most of the test set was edited in
+  Lightroom's HDR mode (`crs:HDREditMode`), whose SDR export compresses highlights itself: the sliders make those worse
+  (5.58 -> 7.21), the CLI prints a note, and they must not be used for fitting. Open: Lightroom's Highlights and Shadows
+  are local, ours are global; the SDR rendition of HDR-mode edits. The files barely vary Contrast, Vibrance and
+  Saturation, so those strengths are unverified.
 
 - `extra-camera-profiles` **[low priority]** — `ExtraCameraProfiles` (0xC6F5) is not read. Sample
   04 renders correctly without it: native's default render uses the IFD 0 profile. Only a

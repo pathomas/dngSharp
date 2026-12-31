@@ -206,6 +206,12 @@ static class Cli
         /// <summary>-recover-highlights: rebuild saturated channels instead of native's camera-white clip, with a soft shoulder (not native).</summary>
         public bool RecoverHighlights { get; set; }
 
+        /// <summary>
+        /// -xmp-develop: approximate the file's Lightroom edit (not native). Turns on the exposure, look, linear exposure
+        /// and highlight recovery options above, and applies the Basic-panel sliders (<see cref="DevelopSliders"/>).
+        /// </summary>
+        public bool XmpDevelop { get; set; }
+
         /// <summary>Build the <see cref="DngHost"/> that carries these options into the SDK.</summary>
         public DngHost CreateHost() => new() { MaxThreads = Threads };
     }
@@ -239,6 +245,9 @@ static class Cli
                     break;
                 case "-recover-highlights":
                     opts.RecoverHighlights = true;
+                    break;
+                case "-xmp-develop":
+                    opts.XmpDevelop = opts.XmpExposure = opts.XmpLook = opts.LinearNegativeExposure = opts.RecoverHighlights = true;
                     break;
                 case "-profile":
                     if (i + 1 >= args.Length)
@@ -396,6 +405,26 @@ static class Cli
         }
     }
 
+    private static RenderSettings ApplySliders(PreparedNegative prepared, RenderSettings settings)
+    {
+        var sliders = DevelopSliders.FromXmp(prepared.Xmp.Span);
+        if (!sliders.HasTone && !sliders.HasColor)
+        {
+            Console.WriteLine("  (no Lightroom Basic-panel sliders in the file)");
+            return settings;
+        }
+        string tone = !sliders.HasTone ? "none" : DevelopSliders.ToneApplies(prepared, settings) ? "applied"
+            : DevelopSliders.ColorApplies(prepared, settings) ? "skipped (HDR profile)" : "skipped (no camera profile)";
+        string color = !sliders.HasColor ? "none" : DevelopSliders.ColorApplies(prepared, settings) ? "applied" : "skipped (no camera profile)";
+        Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"  (tone sliders {tone}: contrast {sliders.Contrast}, highlights {sliders.Highlights}, shadows {sliders.Shadows}, whites {sliders.Whites}, blacks {sliders.Blacks})"));
+        Console.WriteLine(string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"  (color sliders {color}: vibrance {sliders.Vibrance}, saturation {sliders.Saturation})"));
+        if (DevelopSliders.IsHdrEdit(prepared.Xmp.Span))
+            Console.WriteLine("  (edited in Lightroom's HDR mode: its SDR export is darker in the highlights than this render)");
+        return sliders.Apply(prepared, settings);
+    }
+
     /// <summary>
     /// CLI render: prepares the negative once via <see cref="DngRenderer"/>,
     /// then writes each requested output. The render chain itself lives in the SDK.
@@ -441,6 +470,8 @@ static class Cli
         }
         var settings = new RenderSettings(opts.ColorSpace, ToneMapToSdr: !opts.HdrMode, ProfileOverride: opts.ExternalProfile, Exposure: exposure, Look: look,
             LinearNegativeExposure: opts.LinearNegativeExposure, RecoverHighlights: opts.RecoverHighlights);
+        if (opts.XmpDevelop)
+            settings = ApplySliders(prepared, settings);
         if (exposure != 0.0)
             Console.WriteLine($"  (render exposure {exposure:+0.00;-0.00} EV)");
         if (prepared.MaskWarning is { } maskWarning)
@@ -633,6 +664,13 @@ static class Cli
         Console.WriteLine("  -cs3                  Render to ProPhoto / ROMM RGB.");
         Console.WriteLine("  -csP3                 Render to Display P3.");
         Console.WriteLine("  -cs2020               Render to Rec.2020 / BT.2020.");
+        Console.WriteLine("  -exposure <stops>     Render exposure.");
+        Console.WriteLine("  -xmp-exposure         Add the exposure of the Lightroom edit stored in the file.");
+        Console.WriteLine("  -xmp-look             Apply the Lightroom look stored in the file (e.g. Adobe Color).");
+        Console.WriteLine("  -linear-exposure      Darken linearly for a negative exposure.");
+        Console.WriteLine("  -recover-highlights   Rebuild saturated channels instead of clipping to camera white.");
+        Console.WriteLine("  -xmp-develop          Approximate the Lightroom edit stored in the file: the four options above plus");
+        Console.WriteLine("                        contrast, highlights, shadows, whites, blacks, vibrance and saturation.");
         Console.WriteLine("  -hdr                  Keep HDR range in -webp output (VP8L F16). Incompatible with -jpeg.");
         Console.WriteLine("  -threads <n>          Limit parallel decode/pixel work to n threads (default: all cores).");
         Console.WriteLine("  -timing               Print per-step wall-clock timings for the render pipeline.");
